@@ -12,5 +12,7 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - '@gravionlabs/helix@1.2.5'
+  - '@gravionlabs/helix-ag-grid@1.2.6'
+  - '@gravionlabs/helix@1.2.6'
 
 onlyBuiltDependencies: '{"@parcel/watcher","lmdb","msgpackr-extract","core-js","esbuild","protobufjs","sharp"}'

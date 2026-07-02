@@ -114,7 +114,7 @@ All tabular data in the UI uses **ag-grid Community** via `ag-grid-angular`.
 
 #### Module registration
 
-`ModuleRegistry.registerModules([AllCommunityModule])` is called once in `shared/grid/grid.config.ts` (side-effect import from `app.config.ts`).
+`ModuleRegistry.registerModules([AllCommunityModule])` is called once in `shared/grid/grid.config.ts` (side-effect import from `app.config.ts`). The theme is provided by `@gravionlabs/helix-ag-grid` (`styles.css` included in `angular.json`).
 
 #### Shared cell renderers
 
@@ -124,8 +124,6 @@ Located in `shared/grid/`:
 |---|---|---|
 | `StatusBadgeRenderer` | `status-badge.renderer.ts` | Renders `<app-job-status-badge>` for job status values |
 | `ImporterTypeRenderer` | `importer-type.renderer.ts` | Renders `<app-importer-type-badge>` for source importer types |
-| `DatetimeRenderer` | `datetime.renderer.ts` | Applies `DateTimePipe` to date strings |
-| `DurationRenderer` | `duration.renderer.ts` | Applies `DurationPipe` to millisecond values |
 
 #### Page-specific renderers
 
@@ -143,19 +141,15 @@ import { defaultColDef } from 'shared/grid';
 
 Exported from `grid.config.ts`: `resizable: true`, `suppressMovable: true`, `sortable: true`.
 
+#### Value formatters (from `@gravionlabs/helix-ag-grid`)
+
+| Formatter | Usage | Description |
+|---|---|---|
+| `cetDateTimeFormatter` | `{ field: 'createdAt', valueFormatter: cetDateTimeFormatter }` | Formats ISO date as `DD.MM.YYYY HH:mm:ss` (CET) |
+
 #### Theme
 
-The grid uses `themeQuartz` (loaded via `AllCommunityModule`). CSS variable overrides in `styles.scss` match the PrimeNG Aura palette:
-
-```css
-.ag-theme-quartz {
-  --ag-foreground-color: var(--p-text-color);
-  --ag-background-color: var(--p-surface-0);
-  --ag-header-background-color: var(--p-surface-50);
-  --ag-border-color: var(--p-surface-300);
-  --ag-row-hover-color: var(--p-surface-100);
-}
-```
+The grid uses `themeQuartz` (loaded via `AllCommunityModule`) with the **`@gravionlabs/helix-ag-grid`** theme. Add the `helix-ag-grid` CSS class alongside `ag-theme-quartz` on the grid container. The `styles.css` from `@gravionlabs/helix-ag-grid` is included in `angular.json` and provides Helix/PrimeNG-consistent dark-mode-aware colours via `--helix-*` tokens.
 
 ### API key interceptor
 

@@ -7,14 +7,15 @@ import type { ColDef } from 'ag-grid-community';
 import type { Source, SourceStats } from '../../core/models/source.model';
 import { NoesisApiService } from '../../core/services/noesis-api.service';
 import { JobsStore } from '../../core/stores/jobs.store';
-import { defaultColDef, StatusBadgeRenderer, DatetimeRenderer } from '../../shared/grid';
+import { cetDateTimeFormatter } from '@gravionlabs/helix-ag-grid';
+import { defaultColDef, StatusBadgeRenderer } from '../../shared/grid';
 import { DateTimePipe } from '../../shared/pipes/datetime.pipe';
 import { SourceFormDialog } from './source-form-dialog';
 
 @Component({
   selector: 'app-source-detail',
   standalone: true,
-  imports: [AgGridAngular, Button, StatusBadgeRenderer, DatetimeRenderer, DateTimePipe, SourceFormDialog],
+  imports: [AgGridAngular, Button, StatusBadgeRenderer, DateTimePipe, SourceFormDialog],
   templateUrl: './source-detail.html',
 })
 export class SourceDetail implements OnInit {
@@ -39,8 +40,8 @@ export class SourceDetail implements OnInit {
   protected readonly colDefs: ColDef[] = [
     { field: 'status', headerName: 'Status', cellRenderer: StatusBadgeRenderer, sortable: true },
     { field: 'type', headerName: 'Type', sortable: true },
-    { field: 'createdAt', headerName: 'Created', cellRenderer: DatetimeRenderer, sortable: true },
-    { field: 'finishedAt', headerName: 'Finished', cellRenderer: DatetimeRenderer, sortable: true },
+    { field: 'createdAt', headerName: 'Created', valueFormatter: cetDateTimeFormatter, sortable: true },
+    { field: 'finishedAt', headerName: 'Finished', valueFormatter: cetDateTimeFormatter, sortable: true },
   ];
 
   ngOnInit(): void {

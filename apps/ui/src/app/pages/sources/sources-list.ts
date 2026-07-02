@@ -11,7 +11,8 @@ import type { ColDef } from 'ag-grid-community';
 import type { Source } from '../../core/models/source.model';
 import { NoesisApiService } from '../../core/services/noesis-api.service';
 import { SourcesStore } from '../../core/stores/sources.store';
-import { defaultColDef, ImporterTypeRenderer, DatetimeRenderer } from '../../shared/grid';
+import { cetDateTimeFormatter } from '@gravionlabs/helix-ag-grid';
+import { defaultColDef, ImporterTypeRenderer } from '../../shared/grid';
 import { SourceLinkRenderer } from './source-link.renderer';
 import { ToggleSwitchRenderer } from './toggle-switch.renderer';
 import { SourceActionsRenderer } from './source-actions.renderer';
@@ -28,7 +29,6 @@ import { SourceFormDialog } from './source-form-dialog';
     InputIcon,
     InputText,
     ImporterTypeRenderer,
-    DatetimeRenderer,
     SourceLinkRenderer,
     ToggleSwitchRenderer,
     SourceActionsRenderer,
@@ -52,7 +52,7 @@ export class SourcesList {
     { field: 'url', headerName: 'URL', sortable: true, flex: 2 },
     { field: 'importerType', headerName: 'Importer Type', cellRenderer: ImporterTypeRenderer, sortable: true },
     { field: 'enabled', headerName: 'Enabled', cellRenderer: ToggleSwitchRenderer, sortable: false },
-    { field: 'lastImportedAt', headerName: 'Last Imported', cellRenderer: DatetimeRenderer, sortable: true },
+    { field: 'lastImportedAt', headerName: 'Last Imported', valueFormatter: cetDateTimeFormatter, sortable: true },
   ];
 
   protected readonly context = {
