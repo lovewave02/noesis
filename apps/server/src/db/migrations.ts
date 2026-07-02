@@ -135,6 +135,10 @@ ON chunks
 USING gin(to_tsvector('english', content));
 `;
 
+const DROP_DOCS_CONTENT_MD = `
+ALTER TABLE docs DROP COLUMN IF EXISTS content_md;
+`;
+
 export async function runMigrations(pool: pg.Pool): Promise<void> {
   console.log("Running migrations...");
 
@@ -179,6 +183,9 @@ export async function runMigrations(pool: pg.Pool): Promise<void> {
 
   await pool.query(CREATE_FTS_INDEX);
   console.log("  ✓ ix_chunks_content_fts (GIN index on content)");
+
+  await pool.query(DROP_DOCS_CONTENT_MD);
+  console.log("  ✓ docs.content_md (column dropped)");
 
   console.log("\nAll migrations complete.");
 }

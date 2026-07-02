@@ -24,7 +24,7 @@ export interface CrawlChunkData {
   heading: string | undefined;
   headingPath: string[];
   chunkIndex: number;
-  docContentMd?: string;
+  docContentHash?: string;
 }
 
 export interface ChunkWithSource {
@@ -145,42 +145,43 @@ export class ChunkService {
   ): Promise<{ docCount: number; chunkCount: number }> {
     if (chunkData.length === 0) return { docCount: 0, chunkCount: 0 };
 
-    let docCount = 0;
-    const seenDocs = new Set<string>();
-    const seenHashes = new Map<string, Set<string>>();
+    // Group by docUrl so we can upsert the doc once and delete stale
+    // chunks in a single pass before inserting fresh ones.
+    const byDoc = new Map<string, CrawlChunkData[]>();
+    for (const chunk of chunkData) {
+      const group = byDoc.get(chunk.docUrl) ?? [];
+      group.push(chunk);
+      byDoc.set(chunk.docUrl, group);
+    }
+
+    let chunkCount = 0;
 
     await this.database.db.transaction(async (tx) => {
-      for (const chunk of chunkData) {
-        const contentHash = createHash("md5").update(chunk.content).digest("hex");
-        const docHashes = seenHashes.get(chunk.docUrl) ?? new Set<string>();
-        if (docHashes.has(contentHash)) continue;
-        docHashes.add(contentHash);
-        seenHashes.set(chunk.docUrl, docHashes);
+      for (const [docUrl, docChunks] of byDoc) {
+        const first = docChunks[0];
+        const hasContentHash = first.docContentHash != null;
 
-        const hasContentMd =
-          chunk.docContentMd !== undefined && chunk.docContentMd !== null;
-
-        const conflictSet = hasContentMd
+        const docValues: Record<string, unknown> = {
+          sourceId,
+          url: docUrl,
+          title: first.docTitle ?? null,
+          updatedAt: new Date(),
+          indexedAt: sql`NOW()`,
+        };
+        const conflictSet: Record<string, unknown> = hasContentHash
           ? {
               title: sql`EXCLUDED.title`,
-              contentMd: sql`EXCLUDED.content_md`,
-              contentHash: sql`md5(EXCLUDED.content_md)`,
+              contentHash: sql`EXCLUDED.content_hash`,
+              indexedAt: sql`NOW()`,
               updatedAt: sql`NOW()`,
             }
           : {
               title: sql`EXCLUDED.title`,
+              indexedAt: sql`NOW()`,
               updatedAt: sql`NOW()`,
             };
-
-        const docValues: Record<string, unknown> = {
-          sourceId,
-          url: chunk.docUrl,
-          title: chunk.docTitle ?? null,
-          updatedAt: new Date(),
-        };
-        if (hasContentMd) {
-          docValues.contentMd = chunk.docContentMd;
-          docValues.contentHash = sql`md5(${chunk.docContentMd})`;
+        if (hasContentHash) {
+          docValues.contentHash = first.docContentHash;
         }
 
         const [doc] = await tx
@@ -192,11 +193,19 @@ export class ChunkService {
           })
           .returning({ id: docs.id });
 
-        const tokenCount = chunk.content.split(/\s+/).filter(Boolean).length;
+        // Delete stale chunks before inserting fresh ones so re-imports
+        // never accumulate duplicate rows. Embeddings cascade automatically.
+        await tx.delete(chunks).where(eq(chunks.docId, doc.id));
 
-        await tx
-          .insert(chunks)
-          .values({
+        // Insert new chunks with intra-doc content-hash dedup.
+        const seenHashes = new Set<string>();
+        for (const chunk of docChunks) {
+          const hash = createHash("md5").update(chunk.content).digest("hex");
+          if (seenHashes.has(hash)) continue;
+          seenHashes.add(hash);
+
+          const tokenCount = chunk.content.split(/\s+/).filter(Boolean).length;
+          await tx.insert(chunks).values({
             docId: doc.id,
             sourceId,
             content: chunk.content,
@@ -204,17 +213,13 @@ export class ChunkService {
             headingPath: chunk.headingPath,
             chunkIndex: chunk.chunkIndex,
             tokenCount,
-          })
-          .onConflictDoNothing();
-
-        if (!seenDocs.has(chunk.docUrl)) {
-          seenDocs.add(chunk.docUrl);
-          docCount++;
+          });
+          chunkCount++;
         }
       }
     });
 
-    return { docCount, chunkCount: chunkData.length };
+    return { docCount: byDoc.size, chunkCount };
   }
 
   /**

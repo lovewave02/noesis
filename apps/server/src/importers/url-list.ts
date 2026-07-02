@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chunkMarkdown } from "./chunk-utils.js";
 import type { CrawlChunkData } from "../services/chunk-service.js";
 import { ChunkService } from "../services/chunk-service.js";
@@ -58,7 +59,7 @@ export class UrlListImporter implements Importer {
             heading: c.heading,
             headingPath: c.headingPath,
             chunkIndex: c.chunkIndex,
-            docContentMd: content,
+            docContentHash: createHash("md5").update(content).digest("hex"),
           }));
 
           const saved = await this.chunkService.saveChunks(chunks, source.id);

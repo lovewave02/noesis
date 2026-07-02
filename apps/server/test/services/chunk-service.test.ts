@@ -160,28 +160,27 @@ describe("ChunkService", () => {
       expect(mockDb.transaction).toHaveBeenCalledTimes(1);
       expect(mockDb.insert).toHaveBeenCalled();
       expect(mockDb.values).toHaveBeenCalled();
-      expect(mockDb.onConflictDoNothing).toHaveBeenCalled();
     });
 
-    it("includes contentMd in doc values when docContentMd is provided", async () => {
+    it("includes contentHash in doc values when docContentHash is provided", async () => {
       mockDb._returningResult = [{ id: "doc-1" }];
 
       await service.saveChunks(
-        [{ ...baseChunk, docContentMd: "# Doc Title\n\nhello" }],
+        [{ ...baseChunk, docContentHash: "abc123" }],
         "source-1",
       );
 
       // The first values() call is for the doc upsert
       const firstValuesArg = mockDb.values.mock.calls[0][0] as Record<string, unknown>;
-      expect(firstValuesArg).toHaveProperty("contentMd", "# Doc Title\n\nhello");
+      expect(firstValuesArg).toHaveProperty("contentHash", "abc123");
     });
 
     it("counts each distinct docUrl once across multiple chunks", async () => {
       mockDb._returningResult = [{ id: "doc-1" }];
 
       const twoChunks: CrawlChunkData[] = [
-        { ...baseChunk, chunkIndex: 0 },
-        { ...baseChunk, chunkIndex: 1 },
+        { ...baseChunk, chunkIndex: 0, content: "first chunk content" },
+        { ...baseChunk, chunkIndex: 1, content: "second chunk content" },
       ];
 
       const result = await service.saveChunks(twoChunks, "source-1");

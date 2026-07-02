@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chunkMarkdown } from "./chunk-utils.js";
 import type { CrawlChunkData } from "../services/chunk-service.js";
 import { ChunkService } from "../services/chunk-service.js";
@@ -53,7 +54,7 @@ export class GithubImporter implements Importer {
           heading: c.heading,
           headingPath: c.headingPath,
           chunkIndex: c.chunkIndex,
-          docContentMd: readme.content,
+          docContentHash: createHash("md5").update(readme.content).digest("hex"),
         }));
 
         const saved = await this.chunkService.saveChunks(chunks, source.id);
@@ -82,7 +83,7 @@ export class GithubImporter implements Importer {
           heading: c.heading,
           headingPath: c.headingPath,
           chunkIndex: c.chunkIndex,
-          docContentMd: content.content,
+          docContentHash: createHash("md5").update(content.content).digest("hex"),
         }));
 
         const saved = await this.chunkService.saveChunks(chunks, source.id);

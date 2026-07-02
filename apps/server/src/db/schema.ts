@@ -64,7 +64,6 @@ export const docs = pgTable(
       .references(() => sources.id, { onDelete: "cascade" }),
     url: text("url").notNull(),
     title: text("title"),
-    contentMd: text("content_md"),
     contentHash: text("content_hash"),
     indexedAt: timestamp("indexed_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
