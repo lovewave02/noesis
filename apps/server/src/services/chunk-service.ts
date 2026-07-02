@@ -12,7 +12,7 @@
  *   purgeNoisyChunks()   — predicate-based bulk delete (see isLinkListChunk in chunk-utils.ts)
  */
 import { createHash } from "node:crypto";
-import { eq, desc, inArray, sql } from "drizzle-orm";
+import { and, eq, desc, inArray, sql } from "drizzle-orm";
 import { chunks, docs, sources } from "../db/schema.js";
 import type { Database } from "../db/database.js";
 import { isLinkListChunk } from "../importers/chunk-utils.js";
@@ -250,5 +250,22 @@ export class ChunkService {
       .where(inArray(chunks.id, toDelete));
 
     return { purged: toDelete.length };
+  }
+
+  async purgeDocByUrl(docUrl: string, sourceId?: string): Promise<{ purged: number }> {
+    const where = sourceId
+      ? and(eq(docs.url, docUrl), eq(docs.sourceId, sourceId))
+      : eq(docs.url, docUrl);
+
+    const matching = await this.database.db
+      .select({ id: docs.id })
+      .from(docs)
+      .where(where)
+      .limit(1);
+
+    if (!matching[0]) return { purged: 0 };
+
+    await this.database.db.delete(docs).where(eq(docs.id, matching[0].id));
+    return { purged: 1 };
   }
 }
