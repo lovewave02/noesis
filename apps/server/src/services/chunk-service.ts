@@ -84,12 +84,20 @@ export class ChunkService {
     };
   }
 
-  async getChunksByDocId(docId: string) {
+  async getChunksByDocId(docId: string, offset = 0, limit = 50) {
     return this.database.db
-      .select()
+      .select({
+        id: chunks.id,
+        content: chunks.content,
+        heading: chunks.heading,
+        headingPath: chunks.headingPath,
+        chunkIndex: chunks.chunkIndex,
+      })
       .from(chunks)
       .where(eq(chunks.docId, docId))
-      .orderBy(chunks.chunkIndex);
+      .orderBy(chunks.chunkIndex)
+      .limit(limit)
+      .offset(offset);
   }
 
   async listDocsBySourceId(sourceId: string) {

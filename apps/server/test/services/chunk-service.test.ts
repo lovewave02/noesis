@@ -15,6 +15,7 @@ const mockDb: any = {
   where: vi.fn(),
   orderBy: vi.fn(),
   limit: vi.fn(),
+  offset: vi.fn(),
   innerJoin: vi.fn(),
   insert: vi.fn(),
   values: vi.fn(),
@@ -31,14 +32,13 @@ function resetMockDb() {
   mockDb._returningResult = [];
 
   // Chain methods — all return mockDb so the fluent chain stays intact
-  for (const m of ["select", "from", "where", "orderBy", "innerJoin", "insert", "values", "onConflictDoUpdate", "delete"]) {
+  for (const m of ["select", "from", "where", "orderBy", "innerJoin", "insert", "values", "onConflictDoUpdate", "delete", "limit", "offset"]) {
     mockDb[m].mockReset();
     mockDb[m].mockReturnValue(mockDb);
   }
 
-  // Terminal methods
-  mockDb.limit.mockReset();
-  mockDb.limit.mockImplementation(() => Promise.resolve(mockDb._selectResult));
+  // Terminal methods — resolve with configured results
+  mockDb.offset.mockImplementation(() => Promise.resolve(mockDb._selectResult));
 
   mockDb.returning.mockReset();
   mockDb.returning.mockImplementation(() => Promise.resolve(mockDb._returningResult));

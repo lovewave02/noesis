@@ -2,6 +2,7 @@
   class="grid grid-cols-[20rem_1fr] gap-4 p-4"
   style="height: calc(100vh - var(--helix-topbar-height) - var(--helix-status-bar-height) - (var(--helix-layout-gap) * 2))"
 >
+  <!-- Left panel: source selector + doc list -->
   <div class="flex flex-col gap-3 overflow-auto min-h-0">
     <b>Browse</b>
 
@@ -28,11 +29,10 @@
             type="button"
             class="flex flex-col gap-1 p-2 rounded-border text-left cursor-pointer border-none w-full"
             [class.bg-primary-100]="selectedDoc()?.id === doc.id"
-            [class.text-primary-contrast]="selectedDoc()?.id === doc.id"
             [class.hover:bg-surface-100]="selectedDoc()?.id !== doc.id"
             (click)="onDocSelect(doc)"
           >
-            <span>{{ doc.title ?? doc.url }}</span>
+            <span class="text-sm font-medium truncate w-full">{{ doc.title ?? doc.url }}</span>
             <span class="text-xs text-muted-color">{{ doc.chunkCount }} chunk{{ doc.chunkCount === 1 ? '' : 's' }}</span>
           </button>
         }
@@ -42,42 +42,54 @@
     }
   </div>
 
+  <!-- Right panel: chunk list -->
   <div class="overflow-auto min-h-0">
     @if (!selectedDoc()) {
       <helix-empty title="Select a document" description="Choose a source and document from the left panel." />
-    } @else if (loadingChunks()) {
-      <div class="flex items-center justify-center h-full">
-        <p-progressspinner />
-      </div>
-    } @else if (chunksError()) {
-      <p class="text-sm text-red-500">{{ chunksError() }}</p>
     } @else {
-      <div class="flex flex-col gap-3">
-        <span class="text-sm text-muted-color">{{ chunks().length }} chunk{{ chunks().length === 1 ? '' : 's' }}</span>
+      <div class="flex flex-col gap-2">
+        @if (chunks().length > 0) {
+          <span class="text-sm text-muted-color px-1">
+            {{ chunks().length }}{{ hasMore() ? '+' : '' }} chunk{{ chunks().length === 1 ? '' : 's' }}
+          </span>
+        }
 
         @for (chunk of chunks(); track chunk.id) {
-          <p-card>
-            <div class="flex flex-col gap-2">
-              @if (chunk.heading) {
-                <div class="font-semibold">{{ chunk.heading }}</div>
-              }
-              @if (chunk.headingPath.length > 0) {
-                <div class="text-xs text-muted-color">{{ chunk.headingPath.join(' > ') }}</div>
-              }
-              <div class="text-xs text-muted-color">Chunk {{ chunk.chunkIndex + 1 }}</div>
-              <p class="whitespace-pre-wrap">
-                {{ expandedChunk() === chunk.id ? chunk.content : (chunk.content.length > 400 ? chunk.content.slice(0, 400) + '...' : chunk.content) }}
-              </p>
-              @if (chunk.content.length > 400) {
-                <p-button
-                  [label]="expandedChunk() === chunk.id ? 'Show less' : 'Show more'"
-                  severity="secondary"
-                  size="small"
-                  (onClick)="toggleChunk(chunk.id)"
-                />
-              }
-            </div>
-          </p-card>
+          <div
+            class="border border-surface-200 rounded-lg p-3 cursor-pointer hover:border-primary-300 transition-colors"
+            (click)="toggleChunk(chunk.id)"
+          >
+            @if (chunk.heading) {
+              <div class="font-semibold text-sm mb-1">{{ chunk.heading }}</div>
+            }
+            @if (chunk.headingPath.length > 1) {
+              <div class="text-xs text-muted-color mb-1">{{ chunk.headingPath.slice(0, -1).join(' › ') }}</div>
+            }
+            <p
+              class="text-sm whitespace-pre-wrap text-color"
+              [class.line-clamp-3]="expandedChunk() !== chunk.id"
+            >{{ chunk.content }}</p>
+            @if (expandedChunk() === chunk.id) {
+              <div class="text-xs text-muted-color mt-1">Chunk {{ chunk.chunkIndex + 1 }}</div>
+            }
+          </div>
+        }
+
+        @if (loadingChunks()) {
+          <div class="flex items-center justify-center p-4">
+            <p-progressspinner />
+          </div>
+        } @else if (chunksError()) {
+          <p class="text-sm text-red-500">{{ chunksError() }}</p>
+        } @else if (hasMore()) {
+          <p-button
+            label="Load more"
+            severity="secondary"
+            [outlined]="true"
+            (onClick)="loadMoreChunks()"
+          />
+        } @else if (chunks().length === 0) {
+          <helix-empty title="No chunks" description="This document has no chunks yet." />
         }
       </div>
     }

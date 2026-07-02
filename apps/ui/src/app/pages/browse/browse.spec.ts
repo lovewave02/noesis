@@ -7,7 +7,7 @@ import {
 import { provideRouter } from '@angular/router';
 import { Browse } from './browse';
 import type { Source } from '../../core/models/source.model';
-import type { SourceDoc, DocChunk } from '../../core/models/doc.model';
+import type { DocChunk, DocChunksPage, SourceDoc } from '../../core/models/doc.model';
 
 const SOURCE: Source = {
   id: 's1',
@@ -25,19 +25,20 @@ const DOCS: SourceDoc[] = [
   { id: 'd2', url: 'https://example.com/doc2', title: 'Doc Two', chunkCount: 1 },
 ];
 
-const CHUNKS: DocChunk[] = [
-  {
-    id: 'c1',
-    docId: 'd1',
-    sourceId: 's1',
-    content: 'a'.repeat(500),
-    heading: 'Intro',
-    headingPath: ['Intro'],
-    chunkIndex: 0,
-    tokenCount: 10,
-    createdAt: new Date().toISOString(),
-  },
-];
+const CHUNK: DocChunk = {
+  id: 'c1',
+  content: 'a'.repeat(500),
+  heading: 'Intro',
+  headingPath: ['Intro'],
+  chunkIndex: 0,
+};
+
+const CHUNKS_PAGE: DocChunksPage = {
+  chunks: [CHUNK],
+  offset: 0,
+  limit: 50,
+  hasMore: false,
+};
 
 describe('Browse', () => {
   let httpTesting: HttpTestingController;
@@ -96,13 +97,44 @@ describe('Browse', () => {
     fixture.detectChanges();
 
     component['onDocSelect'](DOCS[0]);
-    const req = httpTesting.expectOne('/api/docs/d1/chunks');
+    const req = httpTesting.expectOne((r) => r.url === '/api/docs/d1/chunks');
     expect(req.request.method).toBe('GET');
-    req.flush(CHUNKS);
+    req.flush(CHUNKS_PAGE);
     fixture.detectChanges();
 
-    expect(component['chunks']()).toEqual(CHUNKS);
+    expect(component['chunks']()).toEqual(CHUNKS_PAGE.chunks);
+    expect(component['hasMore']()).toBe(false);
     expect(component['loadingChunks']()).toBe(false);
+  });
+
+  it('appends chunks on loadMoreChunks', () => {
+    const fixture = createComponent();
+    const component = fixture.componentInstance;
+
+    component['onSourceChange'](SOURCE);
+    httpTesting.expectOne('/api/sources/s1/docs').flush(DOCS);
+    fixture.detectChanges();
+
+    component['onDocSelect'](DOCS[0]);
+    httpTesting.expectOne((r) => r.url === '/api/docs/d1/chunks').flush({
+      ...CHUNKS_PAGE,
+      hasMore: true,
+    });
+    fixture.detectChanges();
+
+    expect(component['hasMore']()).toBe(true);
+
+    component['loadMoreChunks']();
+    httpTesting.expectOne((r) => r.url === '/api/docs/d1/chunks').flush({
+      chunks: [{ ...CHUNK, id: 'c2', chunkIndex: 1 }],
+      offset: 1,
+      limit: 50,
+      hasMore: false,
+    });
+    fixture.detectChanges();
+
+    expect(component['chunks']().length).toBe(2);
+    expect(component['hasMore']()).toBe(false);
   });
 
   it('clears docs and chunks when source changes', () => {
@@ -115,10 +147,9 @@ describe('Browse', () => {
 
     component['docs'].set(DOCS);
     component['selectedDoc'].set(DOCS[0]);
-    component['chunks'].set(CHUNKS);
+    component['chunks'].set(CHUNKS_PAGE.chunks);
 
     component['onSourceChange'](SOURCE);
-    // The second onSourceChange triggers another GET /api/sources/s1/docs
     httpTesting.expectOne('/api/sources/s1/docs').flush([]);
     fixture.detectChanges();
 

@@ -6,7 +6,7 @@ import type { Job } from '../models/job.model';
 import type { JobLogEntry } from '../models/job.model';
 import type { SearchResult, SearchParams } from '../models/search.model';
 import type { ChunkDetail } from '../models/chunk.model';
-import type { SourceDoc, DocChunk } from '../models/doc.model';
+import type { SourceDoc, DocChunk, DocChunksPage } from '../models/doc.model';
 import type { AggregateStats, HealthInfo } from '../models/stats.model';
 import { SettingsService } from './settings.service';
 
@@ -100,8 +100,10 @@ export class NoesisApiService {
     return this.http.get<SourceDoc[]>(this.api(`/api/sources/${id}/docs`));
   }
 
-  getDocChunks(id: string): Observable<DocChunk[]> {
-    return this.http.get<DocChunk[]>(this.api(`/api/docs/${id}/chunks`));
+  getDocChunks(id: string, offset = 0, limit = 50): Observable<DocChunksPage> {
+    return this.http.get<DocChunksPage>(this.api(`/api/docs/${id}/chunks`), {
+      params: { offset: String(offset), limit: String(limit) },
+    });
   }
 
   getChunk(id: string): Observable<ChunkDetail> {
