@@ -123,10 +123,16 @@ CREATE INDEX IF NOT EXISTS ix_job_logs_created_at ON job_logs (created_at);
 `;
 
 const CREATE_HNSW_INDEX = `
-CREATE INDEX IF NOT EXISTS ix_embeddings_vector_hnsw
-ON embeddings
-USING hnsw (vector vector_cosine_ops)
-WITH (m = 16, ef_construction = 64);
+DO $$
+BEGIN
+  CREATE INDEX IF NOT EXISTS ix_embeddings_vector_hnsw
+  ON embeddings
+  USING hnsw (vector vector_cosine_ops)
+  WITH (m = 16, ef_construction = 64);
+EXCEPTION
+  WHEN OTHERS THEN
+    RAISE NOTICE 'Skipping HNSW index — %', SQLERRM;
+END $$;
 `;
 
 const CREATE_FTS_INDEX = `
