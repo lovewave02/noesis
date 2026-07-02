@@ -13,7 +13,7 @@ import {
 
 const floatVec = customType<{ data: number[] }>({
   dataType() {
-    return "vector";
+    return "vector(768)";
   },
   fromDriver(value: unknown): number[] {
     if (typeof value === "string") {

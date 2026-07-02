@@ -123,10 +123,25 @@ CREATE INDEX IF NOT EXISTS ix_job_logs_created_at ON job_logs (created_at);
 `;
 
 const CREATE_HNSW_INDEX = `
-CREATE INDEX IF NOT EXISTS ix_embeddings_vector_hnsw
-ON embeddings
-USING hnsw (vector vector_cosine_ops)
-WITH (m = 16, ef_construction = 64);
+DO $$
+DECLARE v_dim int;
+BEGIN
+  SELECT MAX(dimensions) INTO v_dim FROM embeddings;
+  IF v_dim IS NOT NULL THEN
+    EXECUTE format(
+      'ALTER TABLE embeddings ALTER COLUMN vector TYPE vector(%s) USING vector::vector(%s)',
+      v_dim, v_dim);
+    EXECUTE
+      'CREATE INDEX IF NOT EXISTS ix_embeddings_vector_hnsw
+       ON embeddings USING hnsw (vector vector_cosine_ops)
+       WITH (m = 16, ef_construction = 64)';
+  ELSE
+    RAISE NOTICE 'No embeddings yet — HNSW index deferred until next migration run';
+  END IF;
+EXCEPTION
+  WHEN OTHERS THEN
+    RAISE NOTICE 'HNSW index skipped: %', SQLERRM;
+END $$;
 `;
 
 const CREATE_FTS_INDEX = `
