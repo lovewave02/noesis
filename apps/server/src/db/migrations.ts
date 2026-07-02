@@ -122,6 +122,19 @@ CREATE INDEX IF NOT EXISTS ix_job_logs_job_id ON job_logs (job_id);
 CREATE INDEX IF NOT EXISTS ix_job_logs_created_at ON job_logs (created_at);
 `;
 
+const CREATE_HNSW_INDEX = `
+CREATE INDEX IF NOT EXISTS ix_embeddings_vector_hnsw
+ON embeddings
+USING hnsw (vector vector_cosine_ops)
+WITH (m = 16, ef_construction = 64);
+`;
+
+const CREATE_FTS_INDEX = `
+CREATE INDEX IF NOT EXISTS ix_chunks_content_fts
+ON chunks
+USING gin(to_tsvector('english', content));
+`;
+
 export async function runMigrations(pool: pg.Pool): Promise<void> {
   console.log("Running migrations...");
 
@@ -160,6 +173,12 @@ export async function runMigrations(pool: pg.Pool): Promise<void> {
 
   await pool.query(CREATE_JOB_LOGS);
   console.log("  ✓ job_logs");
+
+  await pool.query(CREATE_HNSW_INDEX);
+  console.log("  ✓ ix_embeddings_vector_hnsw (HNSW index on vector)");
+
+  await pool.query(CREATE_FTS_INDEX);
+  console.log("  ✓ ix_chunks_content_fts (GIN index on content)");
 
   console.log("\nAll migrations complete.");
 }
