@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { chunks, docs, sources, embeddings } from "../db/schema.js";
 import type { Database } from "../db/database.js";
@@ -99,7 +100,7 @@ export class SearchService {
       ORDER BY score DESC
       LIMIT ${limit}
     `);
-    return (result.rows as SearchResultRow[]).map(mapRow);
+    return this.deduplicateByContent((result.rows as SearchResultRow[]).map(mapRow));
   }
 
   async searchByVector(
@@ -181,7 +182,8 @@ export class SearchService {
       textResults,
     );
 
-    return this.mmrDiversity(merged, limit, vectorMap);
+    const deduped = this.deduplicateByContent(merged);
+    return this.mmrDiversity(deduped, limit, vectorMap);
   }
 
   private rrfMerge(
@@ -273,5 +275,15 @@ export class SearchService {
     }
 
     return selected;
+  }
+
+  private deduplicateByContent(results: SearchResult[]): SearchResult[] {
+    const seen = new Set<string>();
+    return results.filter((r) => {
+      const hash = createHash("md5").update(r.content).digest("hex");
+      if (seen.has(hash)) return false;
+      seen.add(hash);
+      return true;
+    });
   }
 }
