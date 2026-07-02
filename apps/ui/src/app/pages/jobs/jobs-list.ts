@@ -2,10 +2,9 @@ import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { ConfirmationService, MessageService } from 'primeng/api';
 import { Button } from 'primeng/button';
 import { Toolbar } from 'primeng/toolbar';
-import { Tooltip } from 'primeng/tooltip';
 import { AgGridAngular } from 'ag-grid-angular';
 import type { ColDef } from 'ag-grid-community';
-import type { Job, JobStatus } from '../../core/models/job.model';
+import type { Job } from '../../core/models/job.model';
 import { JobsStore } from '../../core/stores/jobs.store';
 import { SourcesStore } from '../../core/stores/sources.store';
 import { cetDateTimeFormatter } from '@gravionlabs/helix-ag-grid';
@@ -47,10 +46,6 @@ function durationFormatter(params: { value: number | null | undefined }): string
     AgGridAngular,
     Button,
     Toolbar,
-    Tooltip,
-    StatusBadgeRenderer,
-    JobActionsRenderer,
-    JobSourceLinkRenderer,
   ],
   host: { class: 'block' },
   templateUrl: './jobs-list.html',
