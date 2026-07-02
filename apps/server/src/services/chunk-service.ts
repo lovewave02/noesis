@@ -11,7 +11,8 @@
  *   getChunkWithSource() — JOIN across chunks/docs/sources by chunk UUID
  *   purgeNoisyChunks()   — predicate-based bulk delete (see isLinkListChunk in chunk-utils.ts)
  */
-import { eq, desc, inArray, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, eq, desc, inArray, sql } from "drizzle-orm";
 import { chunks, docs, sources } from "../db/schema.js";
 import type { Database } from "../db/database.js";
 import { isLinkListChunk } from "../importers/chunk-utils.js";
@@ -146,9 +147,16 @@ export class ChunkService {
 
     let docCount = 0;
     const seenDocs = new Set<string>();
+    const seenHashes = new Map<string, Set<string>>();
 
     await this.database.db.transaction(async (tx) => {
       for (const chunk of chunkData) {
+        const contentHash = createHash("md5").update(chunk.content).digest("hex");
+        const docHashes = seenHashes.get(chunk.docUrl) ?? new Set<string>();
+        if (docHashes.has(contentHash)) continue;
+        docHashes.add(contentHash);
+        seenHashes.set(chunk.docUrl, docHashes);
+
         const hasContentMd =
           chunk.docContentMd !== undefined && chunk.docContentMd !== null;
 
@@ -242,5 +250,22 @@ export class ChunkService {
       .where(inArray(chunks.id, toDelete));
 
     return { purged: toDelete.length };
+  }
+
+  async purgeDocByUrl(docUrl: string, sourceId?: string): Promise<{ purged: number }> {
+    const where = sourceId
+      ? and(eq(docs.url, docUrl), eq(docs.sourceId, sourceId))
+      : eq(docs.url, docUrl);
+
+    const matching = await this.database.db
+      .select({ id: docs.id })
+      .from(docs)
+      .where(where)
+      .limit(1);
+
+    if (!matching[0]) return { purged: 0 };
+
+    await this.database.db.delete(docs).where(eq(docs.id, matching[0].id));
+    return { purged: 1 };
   }
 }

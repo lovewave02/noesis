@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   customType,
@@ -99,6 +100,7 @@ export const chunks = pgTable(
   (table) => [
     index("ix_chunks_doc_id").on(table.docId),
     index("ix_chunks_source_id").on(table.sourceId),
+    index("ix_chunks_content_fts").using("gin", sql`to_tsvector('english', ${table.content})`),
   ],
 );
 
@@ -118,6 +120,7 @@ export const embeddings = pgTable(
   },
   (table) => [
     uniqueIndex("ix_embeddings_chunk_id_model").on(table.chunkId, table.model),
+    index("ix_embeddings_vector_hnsw").using("hnsw", table.vector.op("vector_cosine_ops")),
   ],
 );
 

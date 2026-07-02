@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { chunks, docs, sources, embeddings } from "../db/schema.js";
 import type { Database } from "../db/database.js";
@@ -46,7 +47,7 @@ function mapRow(r: SearchResultRow): SearchResult {
 
 const RRF_K = 60;
 const MMR_LAMBDA = 0.7;
-const HYBRID_FETCH_MULTIPLIER = 3;
+const HYBRID_FETCH_MULTIPLIER = 2;
 
 function cosineSimilarity(a: number[], b: number[]): number {
   let dot = 0;
@@ -99,7 +100,7 @@ export class SearchService {
       ORDER BY score DESC
       LIMIT ${limit}
     `);
-    return (result.rows as SearchResultRow[]).map(mapRow);
+    return this.deduplicateByContent((result.rows as SearchResultRow[]).map(mapRow));
   }
 
   async searchByVector(
@@ -181,7 +182,9 @@ export class SearchService {
       textResults,
     );
 
-    return this.mmrDiversity(merged, limit, vectorMap);
+    const deduped = this.deduplicateByContent(merged);
+    const candidates = deduped.slice(0, limit * 2);
+    return this.mmrDiversity(candidates, limit, vectorMap);
   }
 
   private rrfMerge(
@@ -234,6 +237,11 @@ export class SearchService {
   ): SearchResult[] {
     if (results.length === 0 || limit === 0) return [];
 
+    const hasAnyVector = results.some((r) => vectorMap.has(r.chunkId));
+    if (!hasAnyVector) {
+      return results.slice(0, limit);
+    }
+
     const maxScore = results[0].score || 1;
     const selected: SearchResult[] = [];
     const candidates: { result: SearchResult; normRelevance: number }[] =
@@ -273,5 +281,15 @@ export class SearchService {
     }
 
     return selected;
+  }
+
+  private deduplicateByContent(results: SearchResult[]): SearchResult[] {
+    const seen = new Set<string>();
+    return results.filter((r) => {
+      const hash = createHash("md5").update(r.content).digest("hex");
+      if (seen.has(hash)) return false;
+      seen.add(hash);
+      return true;
+    });
   }
 }
