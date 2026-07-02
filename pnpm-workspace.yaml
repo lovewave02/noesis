@@ -11,6 +11,6 @@ allowBuilds:
   sharp: true
 
 minimumReleaseAgeExclude:
-  - '@gravionlabs/helix@1.2.5'
+  - '@gravionlabs/*'
 
 onlyBuiltDependencies: '{"@parcel/watcher","lmdb","msgpackr-extract","core-js","esbuild","protobufjs","sharp"}'
