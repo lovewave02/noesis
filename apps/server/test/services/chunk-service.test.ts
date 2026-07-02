@@ -160,7 +160,6 @@ describe("ChunkService", () => {
       expect(mockDb.transaction).toHaveBeenCalledTimes(1);
       expect(mockDb.insert).toHaveBeenCalled();
       expect(mockDb.values).toHaveBeenCalled();
-      expect(mockDb.onConflictDoNothing).toHaveBeenCalled();
     });
 
     it("includes contentMd in doc values when docContentMd is provided", async () => {
@@ -180,8 +179,8 @@ describe("ChunkService", () => {
       mockDb._returningResult = [{ id: "doc-1" }];
 
       const twoChunks: CrawlChunkData[] = [
-        { ...baseChunk, chunkIndex: 0 },
-        { ...baseChunk, chunkIndex: 1 },
+        { ...baseChunk, chunkIndex: 0, content: "first chunk" },
+        { ...baseChunk, chunkIndex: 1, content: "second chunk" },
       ];
 
       const result = await service.saveChunks(twoChunks, "source-1");

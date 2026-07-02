@@ -15,6 +15,7 @@ export interface CrawlChunk {
   heading: string | undefined;
   headingPath: string[];
   chunkIndex: number;
+  docContentHash?: string;
 }
 
 export interface CrawlConfig {
@@ -464,6 +465,8 @@ export function extractChunks(
 
   const { chunks: rawChunks, droppedCount } = chunkMarkdown(markdown);
 
+  const pageHash = createHash("md5").update(markdown).digest("hex");
+
   const result: CrawlChunk[] = [];
   let dedupDropped = 0;
   for (const c of rawChunks) {
@@ -473,7 +476,7 @@ export function extractChunks(
       continue;
     }
     seenHashes.add(hash);
-    result.push({ ...c, docUrl: url, docTitle: title });
+    result.push({ ...c, docUrl: url, docTitle: title, docContentHash: pageHash });
   }
   return { chunks: result, droppedCount: droppedCount + dedupDropped };
 }

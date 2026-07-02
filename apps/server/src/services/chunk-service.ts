@@ -25,6 +25,7 @@ export interface CrawlChunkData {
   headingPath: string[];
   chunkIndex: number;
   docContentMd?: string;
+  docContentHash?: string;
 }
 
 export interface ChunkWithSource {
@@ -145,42 +146,55 @@ export class ChunkService {
   ): Promise<{ docCount: number; chunkCount: number }> {
     if (chunkData.length === 0) return { docCount: 0, chunkCount: 0 };
 
-    let docCount = 0;
-    const seenDocs = new Set<string>();
-    const seenHashes = new Map<string, Set<string>>();
+    const byDoc = new Map<string, CrawlChunkData[]>();
+    for (const chunk of chunkData) {
+      const group = byDoc.get(chunk.docUrl) ?? [];
+      group.push(chunk);
+      byDoc.set(chunk.docUrl, group);
+    }
+
+    let chunkCount = 0;
 
     await this.database.db.transaction(async (tx) => {
-      for (const chunk of chunkData) {
-        const contentHash = createHash("md5").update(chunk.content).digest("hex");
-        const docHashes = seenHashes.get(chunk.docUrl) ?? new Set<string>();
-        if (docHashes.has(contentHash)) continue;
-        docHashes.add(contentHash);
-        seenHashes.set(chunk.docUrl, docHashes);
+      for (const [docUrl, docChunks] of byDoc) {
+        const first = docChunks[0];
 
-        const hasContentMd =
-          chunk.docContentMd !== undefined && chunk.docContentMd !== null;
-
-        const conflictSet = hasContentMd
-          ? {
-              title: sql`EXCLUDED.title`,
-              contentMd: sql`EXCLUDED.content_md`,
-              contentHash: sql`md5(EXCLUDED.content_md)`,
-              updatedAt: sql`NOW()`,
-            }
-          : {
-              title: sql`EXCLUDED.title`,
-              updatedAt: sql`NOW()`,
-            };
+        const hasContentMd = first.docContentMd != null;
+        const hasContentHash = first.docContentHash != null;
 
         const docValues: Record<string, unknown> = {
           sourceId,
-          url: chunk.docUrl,
-          title: chunk.docTitle ?? null,
+          url: docUrl,
+          title: first.docTitle ?? null,
           updatedAt: new Date(),
+          indexedAt: sql`NOW()`,
         };
+
+        let conflictSet: Record<string, unknown>;
         if (hasContentMd) {
-          docValues.contentMd = chunk.docContentMd;
-          docValues.contentHash = sql`md5(${chunk.docContentMd})`;
+          docValues.contentMd = first.docContentMd;
+          docValues.contentHash = sql`md5(${first.docContentMd})`;
+          conflictSet = {
+            title: sql`EXCLUDED.title`,
+            contentMd: sql`EXCLUDED.content_md`,
+            contentHash: sql`md5(EXCLUDED.content_md)`,
+            indexedAt: sql`NOW()`,
+            updatedAt: sql`NOW()`,
+          };
+        } else if (hasContentHash) {
+          docValues.contentHash = first.docContentHash;
+          conflictSet = {
+            title: sql`EXCLUDED.title`,
+            contentHash: sql`EXCLUDED.content_hash`,
+            indexedAt: sql`NOW()`,
+            updatedAt: sql`NOW()`,
+          };
+        } else {
+          conflictSet = {
+            title: sql`EXCLUDED.title`,
+            indexedAt: sql`NOW()`,
+            updatedAt: sql`NOW()`,
+          };
         }
 
         const [doc] = await tx
@@ -192,11 +206,17 @@ export class ChunkService {
           })
           .returning({ id: docs.id });
 
-        const tokenCount = chunk.content.split(/\s+/).filter(Boolean).length;
+        await tx.delete(chunks).where(eq(chunks.docId, doc.id));
 
-        await tx
-          .insert(chunks)
-          .values({
+        const seenHashes = new Set<string>();
+        for (const chunk of docChunks) {
+          const hash = createHash("md5").update(chunk.content).digest("hex");
+          if (seenHashes.has(hash)) continue;
+          seenHashes.add(hash);
+
+          const tokenCount = chunk.content.split(/\s+/).filter(Boolean).length;
+
+          await tx.insert(chunks).values({
             docId: doc.id,
             sourceId,
             content: chunk.content,
@@ -204,17 +224,14 @@ export class ChunkService {
             headingPath: chunk.headingPath,
             chunkIndex: chunk.chunkIndex,
             tokenCount,
-          })
-          .onConflictDoNothing();
+          });
 
-        if (!seenDocs.has(chunk.docUrl)) {
-          seenDocs.add(chunk.docUrl);
-          docCount++;
+          chunkCount++;
         }
       }
     });
 
-    return { docCount, chunkCount: chunkData.length };
+    return { docCount: byDoc.size, chunkCount };
   }
 
   /**
