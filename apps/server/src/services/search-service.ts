@@ -47,7 +47,7 @@ function mapRow(r: SearchResultRow): SearchResult {
 
 const RRF_K = 60;
 const MMR_LAMBDA = 0.7;
-const HYBRID_FETCH_MULTIPLIER = 3;
+const HYBRID_FETCH_MULTIPLIER = 2;
 
 function cosineSimilarity(a: number[], b: number[]): number {
   let dot = 0;
@@ -183,7 +183,8 @@ export class SearchService {
     );
 
     const deduped = this.deduplicateByContent(merged);
-    return this.mmrDiversity(deduped, limit, vectorMap);
+    const candidates = deduped.slice(0, limit * 2);
+    return this.mmrDiversity(candidates, limit, vectorMap);
   }
 
   private rrfMerge(
@@ -235,6 +236,11 @@ export class SearchService {
     vectorMap: Map<string, number[]>,
   ): SearchResult[] {
     if (results.length === 0 || limit === 0) return [];
+
+    const hasAnyVector = results.some((r) => vectorMap.has(r.chunkId));
+    if (!hasAnyVector) {
+      return results.slice(0, limit);
+    }
 
     const maxScore = results[0].score || 1;
     const selected: SearchResult[] = [];
