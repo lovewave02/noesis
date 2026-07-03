@@ -2,6 +2,7 @@ import * as cheerio from "cheerio";
 import TurndownService from "turndown";
 import { chromium, type Browser } from "playwright";
 import { createHash } from "node:crypto";
+import { logger } from "../logger.js";
 import { chunkMarkdown } from "../importers/chunk-utils.js";
 
 const td = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
@@ -37,6 +38,7 @@ export interface CrawlConfig {
   incremental?: boolean;
   knownHashes?: Map<string, string>;
   signal?: AbortSignal;
+  onLog?: (message: string, level?: string) => void;
 }
 
 interface NormalizedCrawlConfig {
@@ -59,6 +61,7 @@ interface NormalizedCrawlConfig {
   incremental: boolean;
   knownHashes: Map<string, string>;
   signal: AbortSignal | undefined;
+  onLog: ((message: string, level?: string) => void) | undefined;
 }
 
 interface CrawlTarget {
@@ -117,6 +120,7 @@ const DEFAULT_CONFIG: NormalizedCrawlConfig = {
   incremental: false,
   knownHashes: new Map(),
   signal: undefined,
+  onLog: undefined,
 };
 
 export async function crawlUrl(
@@ -147,6 +151,7 @@ export function normalizeCrawlConfig(config: CrawlConfig = {}): NormalizedCrawlC
     incremental: config.incremental ?? DEFAULT_CONFIG.incremental,
     knownHashes: config.knownHashes ?? DEFAULT_CONFIG.knownHashes,
     signal: config.signal,
+    onLog: config.onLog,
   };
 }
 
@@ -166,7 +171,9 @@ async function crawlDocs(startUrl: string, config: CrawlConfig = {}): Promise<Cr
     let skippedCount = 0;
 
     if (options.includeSitemap) {
-      for (const sitemapUrl of await discoverSitemapUrls(start, options.pageTimeoutMs)) {
+      const sitemapUrls = await discoverSitemapUrls(start, options.pageTimeoutMs);
+      options.onLog?.(`Discovered ${sitemapUrls.length} URLs from sitemap`);
+      for (const sitemapUrl of sitemapUrls) {
         enqueue(queue, queued, sitemapUrl, 1, options.maxDepth);
       }
     }
@@ -204,19 +211,23 @@ async function crawlDocs(startUrl: string, config: CrawlConfig = {}): Promise<Cr
       }
 
       const pageResult = await crawlPageWithRetry(browser, url, options, seenHashes);
+      await new Promise<void>((resolve) => setImmediate(resolve));
       if (!pageResult) {
         failedCount++;
+        options.onLog?.(`Failed to crawl ${url}`, "warn");
         return;
       }
 
       if (pageResult.skipped) {
         skippedCount++;
+        options.onLog?.(`Skipped ${url} (no change since last crawl)`);
         return;
       }
 
       if (pageResult.chunks.length === 0) {
         totalDropped += pageResult.droppedCount;
         docCount += 1;
+        options.onLog?.(`Crawled ${url} (no content)`, "warn");
         return;
       }
 
@@ -225,6 +236,7 @@ async function crawlDocs(startUrl: string, config: CrawlConfig = {}): Promise<Cr
       docCount += 1;
       totalChunks += pageResult.chunks.length;
       totalBytes += pageResult.chunks.reduce((sum, c) => sum + c.content.length, 0);
+      options.onLog?.(`Crawled ${url} (${pageResult.chunks.length} chunks)`);
 
       if (options.maxChunks !== undefined && totalChunks >= options.maxChunks) {
         stoppedReason = "maxChunks";
@@ -257,19 +269,20 @@ async function crawlDocs(startUrl: string, config: CrawlConfig = {}): Promise<Cr
       p.then(() => inFlight.delete(p));
     }
 
-    while (inFlight.size > 0) {
+    while (inFlight.size > 0 || queue.length > 0) {
+      if (stoppedReason && inFlight.size === 0) break;
       if (options.signal?.aborted) {
         stoppedReason = "cancelled";
-        await Promise.race(inFlight);
+        if (inFlight.size > 0) await Promise.race(inFlight);
       } else if (visited.size >= options.maxPages) {
         stoppedReason = "maxPages";
-        await Promise.race(inFlight);
+        if (inFlight.size > 0) await Promise.race(inFlight);
       } else if (inFlight.size < options.concurrency && queue.length > 0) {
         const target = queue.shift()!;
         const p = processTarget(target.url, target.depth);
         inFlight.add(p);
         p.then(() => inFlight.delete(p));
-      } else {
+      } else if (inFlight.size > 0) {
         await Promise.race(inFlight);
       }
     }
@@ -294,12 +307,14 @@ async function crawlPageWithRetry(
     try {
       return await crawlPage(browser, url, options, seenHashes);
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       if (attempt < options.maxPageRetries) {
         const delayMs = 500 * attempt;
-        console.warn(`Retry ${attempt}/${options.maxPageRetries} for ${url} after ${delayMs}ms: ${error instanceof Error ? error.message : String(error)}`);
+        logger.warn({ url, attempt, retries: options.maxPageRetries, delayMs, error: message }, "Page crawl retry");
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       } else {
-        console.warn(`Failed to crawl ${url} after ${options.maxPageRetries} retries: ${error instanceof Error ? error.message : String(error)}`);
+        logger.warn({ url, error: message }, "Page crawl failed after retries");
+        options.onLog?.(`Failed to crawl ${url}: ${message}`, "warn");
       }
     }
   }
@@ -342,8 +357,8 @@ export async function crawlPage(
     }
 
     const effectiveUrl = canonicalUrl ?? pageUrl;
+    const discoveredLinks = extractInternalLinks($, pageUrl, options);
     const { chunks, droppedCount } = extractChunks(html, effectiveUrl, seenHashes);
-    const discoveredLinks = extractInternalLinks(html, pageUrl, options);
 
     return { chunks, discoveredLinks, pageUrl, canonicalUrl, droppedCount, skipped: false };
   } finally {
@@ -480,8 +495,7 @@ export function extractChunks(
   return { chunks: result, droppedCount: droppedCount + dedupDropped };
 }
 
-function extractInternalLinks(html: string, pageUrl: string, options: NormalizedCrawlConfig): string[] {
-  const $ = cheerio.load(html);
+function extractInternalLinks($: cheerio.CheerioAPI, pageUrl: string, options: NormalizedCrawlConfig): string[] {
   const links = new Set<string>();
   const baseUrl = new URL(pageUrl);
 
@@ -679,8 +693,8 @@ export function extractLocsFromSitemap(xml: string, sitemapUrl: string): string[
     .filter(Boolean);
 }
 
-function isSitemapUrl(url: string): boolean {
-  return /sitemap(?:[_-]index)?\.xml(?:$|\?)/i.test(new URL(url).pathname);
+export function isSitemapUrl(url: string): boolean {
+  return /sitemap[^/]*\.xml(?:$|\?)/i.test(new URL(url).pathname);
 }
 
 function isSameOrigin(url: string, origin: string): boolean {

@@ -16,10 +16,10 @@ export class LlmsTxtImporter implements Importer {
 
   async import(
     source: Source,
-    _signal?: AbortSignal,
+    signal?: AbortSignal,
     onLog?: (message: string, level?: string) => void,
   ): Promise<ImportResult> {
-    const res = await fetchOrThrow(source.url);
+    const res = await fetchOrThrow(source.url, { signal });
 
     const text = await res.text();
     const { chunks: rawChunks, droppedCount } = chunkMarkdown(text);

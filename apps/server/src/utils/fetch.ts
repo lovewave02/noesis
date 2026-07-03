@@ -2,6 +2,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 
 export interface FetchOptions {
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export async function fetchOrThrow(
@@ -11,6 +12,9 @@ export async function fetchOrThrow(
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+  // Forward the caller's abort signal so cancellation propagates.
+  options?.signal?.addEventListener("abort", () => controller.abort(), { once: true });
 
   try {
     const res = await fetch(url, {

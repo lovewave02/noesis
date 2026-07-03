@@ -1,7 +1,9 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { NgClass } from '@angular/common';
 import { HelixEmpty } from '@gravionlabs/helix';
 import { Button } from 'primeng/button';
+import { Card } from 'primeng/card';
 import { ProgressSpinner } from 'primeng/progressspinner';
 import { Select } from 'primeng/select';
 import type { DocChunk, SourceDoc } from '../../core/models/doc.model';
@@ -14,7 +16,7 @@ const CHUNK_LIMIT = 50;
 @Component({
   selector: 'app-browse',
   standalone: true,
-  imports: [FormsModule, HelixEmpty, Button, ProgressSpinner, Select],
+  imports: [FormsModule, HelixEmpty, Button, Card, NgClass, ProgressSpinner, Select],
   templateUrl: './browse.html',
 })
 export class Browse {

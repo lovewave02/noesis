@@ -154,6 +154,10 @@ const DROP_DOCS_CONTENT_MD = `
 ALTER TABLE docs DROP COLUMN IF EXISTS content_md;
 `;
 
+const ADD_BULLMQ_JOB_ID = `
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS bullmq_job_id text;
+`;
+
 export async function runMigrations(pool: pg.Pool): Promise<void> {
   console.log("Running migrations...");
 
@@ -201,6 +205,9 @@ export async function runMigrations(pool: pg.Pool): Promise<void> {
 
   await pool.query(DROP_DOCS_CONTENT_MD);
   console.log("  ✓ docs.content_md (column dropped)");
+
+  await pool.query(ADD_BULLMQ_JOB_ID);
+  console.log("  ✓ jobs.bullmq_job_id (column added)");
 
   console.log("\nAll migrations complete.");
 }

@@ -19,6 +19,7 @@ import { registerSearchRoutes } from "./routes/search.js";
 import { registerChunkRoutes } from "./routes/chunks.js";
 import { registerDocRoutes } from "./routes/docs.js";
 import { createRequireApiKey } from "./middleware/auth.js";
+import { startJobEventsBridge, stopJobEventsBridge } from "./pipeline/job-events.js";
 
 const container = buildContainer();
 const cradle = container.cradle as any;
@@ -45,6 +46,18 @@ async function main() {
   } catch (err) {
     logger.fatal({ err }, "Migration failed");
     process.exit(1);
+  }
+
+  // Clean up jobs that were left in running/pending state by a previous process
+  // restart. Without this they would block re-imports indefinitely because
+  // JobRunner.runImport() skips sources that appear to already have a running job.
+  try {
+    const stalled = await cradle.jobService.markStalledJobsFailed();
+    if (stalled > 0) {
+      logger.warn({ stalled }, "Marked stalled jobs as failed on startup");
+    }
+  } catch (err) {
+    logger.error({ err }, "Failed to mark stalled jobs on startup");
   }
 
   const app = Fastify({ logger: true });
@@ -158,6 +171,9 @@ async function main() {
   // ---- Scheduler ----
   scheduler.startScheduler();
 
+  // ---- Job events bridge (BullMQ QueueEvents → SSE) ----
+  startJobEventsBridge();
+
   // ---- Startup ----
   await app.listen({ port: config.PORT, host: "0.0.0.0" });
   logger.info({ port: config.PORT }, "Noesis server listening");
@@ -188,6 +204,10 @@ async function main() {
       scheduler.stopScheduler();
       await lock.release();
       logger.info("Scheduler stopped and lock released");
+
+      // Stop the BullMQ QueueEvents bridge
+      await stopJobEventsBridge();
+      logger.info("Job events bridge stopped");
 
       // Close MCP transports
       await Promise.all([...mcpTransports.values()].map((transport) => transport.close()));

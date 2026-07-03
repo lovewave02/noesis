@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { z } from "zod";
 
 const envSchema = z.object({
@@ -32,9 +33,15 @@ const envSchema = z.object({
 
   LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error", "fatal"]).default("info"),
   LOG_SINK: z.enum(["stdout", "seq", "ecs"]).optional(),
-  SEQ_URL: z.string().default("http://localhost:5341"),
+  SEQ_URL: z.string().optional(),
 
   MAX_IMPORT_RETRIES: z.coerce.number().default(3),
+
+  REDIS_URL: z.string().default("redis://localhost:6379"),
+
+  // Maximum number of import jobs the worker will process concurrently.
+  // Each crawler job spawns a Chromium instance, so keep this low to avoid OOM.
+  WORKER_CONCURRENCY: z.coerce.number().default(2),
 
   SERVE_UI: z
     .string()

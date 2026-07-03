@@ -60,15 +60,20 @@ export class JobsList implements OnDestroy {
 
   protected readonly filteredJobs = computed(() => {
     const filter = this.statusFilter();
-    const tick = this.store.tick();
     const jobs = this.store.jobs();
-    const withLiveDuration = jobs.map((j) => {
+    const tick = this.store.tick();
+
+    const filtered = filter === 'all' ? jobs : jobs.filter((job) => job.status === filter);
+
+    const hasRunning = filtered.some((j) => j.status === 'running' && j.startedAt);
+    if (!hasRunning) return filtered;
+
+    return filtered.map((j) => {
       if (j.status === 'running' && j.startedAt) {
         return { ...j, durationMs: tick - new Date(j.startedAt).getTime() };
       }
       return j;
     });
-    return filter === 'all' ? withLiveDuration : withLiveDuration.filter((job) => job.status === filter);
   });
 
   protected readonly defaultColDef = defaultColDef;
