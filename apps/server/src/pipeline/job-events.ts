@@ -9,6 +9,7 @@ export interface JobStatusEvent {
   status: "running" | "done" | "failed" | "cancelled";
   durationMs?: number;
   error?: string;
+  startedAt?: string;
 }
 
 export interface JobLogEvent {
@@ -63,6 +64,7 @@ export function startJobEventsBridge(): void {
         status: event.status,
         durationMs: event.durationMs,
         error: event.error,
+        startedAt: event.startedAt,
       } satisfies JobStatusEvent);
     } else if (event.type === "log") {
       jobEvents.emit("job_log", {

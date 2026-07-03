@@ -20,7 +20,7 @@ export interface ImportJobData {
  * translates these into jobEvents emissions for SSE fan-out.
  */
 export type ImportJobProgress =
-  | { type: "status"; status: "running" | "done" | "failed" | "cancelled"; durationMs?: number; error?: string }
+  | { type: "status"; status: "running" | "done" | "failed" | "cancelled"; durationMs?: number; error?: string; startedAt?: string }
   | { type: "log"; id: string; jobId: string; message: string; level: string; createdAt: string };
 
 export const importQueue = new Queue<ImportJobData>(IMPORT_QUEUE_NAME, {

@@ -64,7 +64,7 @@ async function processImport(bullJob: BullJob<ImportJobData>) {
   // jobId + sourceId because QueueEvents only exposes the BullMQ job ID.
   const emitStatus = (
     status: "running" | "done" | "failed" | "cancelled",
-    extra: { durationMs?: number; error?: string } = {},
+    extra: { durationMs?: number; error?: string; startedAt?: string } = {},
   ) => bullJob.updateProgress({ type: "status", jobId, sourceId, status, ...extra } as any);
 
   const source = await sourceService.getSource(sourceId);
@@ -80,7 +80,7 @@ async function processImport(bullJob: BullJob<ImportJobData>) {
   }
 
   await jobService.updateJobStatus(jobId, "running");
-  await emitStatus("running");
+  await emitStatus("running", { startedAt: new Date(startedAt).toISOString() });
 
   logger.info({ jobId, sourceId, importerType: source.importerType }, "Worker: starting import");
 
