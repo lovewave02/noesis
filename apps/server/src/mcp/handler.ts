@@ -46,20 +46,22 @@ export class McpHandler {
       },
     );
 
-    server.tool(
+    server.registerTool(
       "search_docs",
-      "Semantic similarity search over all indexed documentation chunks",
       {
-        query: z.string().describe("The search query text"),
-        limit: z
-          .number()
-          .optional()
-          .default(10)
-          .describe("Maximum number of results (default: 10)"),
-        source: z
-          .string()
-          .optional()
-          .describe("Filter by source name (optional)"),
+        description: "Semantic similarity search over all indexed documentation chunks",
+        inputSchema: {
+          query: z.string().describe("The search query text"),
+          limit: z
+            .number()
+            .optional()
+            .default(10)
+            .describe("Maximum number of results (default: 10)"),
+          source: z
+            .string()
+            .optional()
+            .describe("Filter by source name (optional)"),
+        },
       },
       async ({ query: searchQuery, limit, source }) => {
         try {
@@ -95,11 +97,13 @@ export class McpHandler {
       },
     );
 
-    server.tool(
+    server.registerTool(
       "get_chunk",
-      "Retrieve a specific documentation chunk by its UUID",
       {
-        chunkId: z.string().describe("UUID of the chunk to retrieve"),
+        description: "Retrieve a specific documentation chunk by its UUID",
+        inputSchema: {
+          chunkId: z.string().describe("UUID of the chunk to retrieve"),
+        },
       },
       async ({ chunkId }) => {
         try {
@@ -136,10 +140,11 @@ export class McpHandler {
       },
     );
 
-    server.tool(
+    server.registerTool(
       "list_sources",
-      "List all registered documentation sources",
-      {},
+      {
+        description: "List all registered documentation sources",
+      },
       async () => {
         try {
           const sources = await this.sourceService.listSources();
@@ -174,11 +179,13 @@ export class McpHandler {
       },
     );
 
-    server.tool(
+    server.registerTool(
       "import_source",
-      "Trigger an import of a documentation source by its ID",
       {
-        sourceId: z.string().describe("UUID of the source to import"),
+        description: "Trigger an import of a documentation source by its ID",
+        inputSchema: {
+          sourceId: z.string().describe("UUID of the source to import"),
+        },
       },
       async ({ sourceId }) => {
         try {
@@ -203,11 +210,13 @@ export class McpHandler {
       },
     );
 
-    server.tool(
+    server.registerTool(
       "get_job_status",
-      "Get the status of an import job by its UUID",
       {
-        jobId: z.string().describe("UUID of the job to query"),
+        description: "Get the status of an import job by its UUID",
+        inputSchema: {
+          jobId: z.string().describe("UUID of the job to query"),
+        },
       },
       async ({ jobId }) => {
         try {

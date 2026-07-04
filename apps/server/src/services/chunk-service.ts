@@ -24,7 +24,6 @@ export interface CrawlChunkData {
   heading: string | undefined;
   headingPath: string[];
   chunkIndex: number;
-  docContentMd?: string;
   docContentHash?: string;
 }
 
@@ -85,12 +84,20 @@ export class ChunkService {
     };
   }
 
-  async getChunksByDocId(docId: string) {
+  async getChunksByDocId(docId: string, offset = 0, limit = 50) {
     return this.database.db
-      .select()
+      .select({
+        id: chunks.id,
+        content: chunks.content,
+        heading: chunks.heading,
+        headingPath: chunks.headingPath,
+        chunkIndex: chunks.chunkIndex,
+      })
       .from(chunks)
       .where(eq(chunks.docId, docId))
-      .orderBy(chunks.chunkIndex);
+      .orderBy(chunks.chunkIndex)
+      .limit(limit)
+      .offset(offset);
   }
 
   async listDocsBySourceId(sourceId: string) {
@@ -146,6 +153,8 @@ export class ChunkService {
   ): Promise<{ docCount: number; chunkCount: number }> {
     if (chunkData.length === 0) return { docCount: 0, chunkCount: 0 };
 
+    // Group by docUrl so we can upsert the doc once and delete stale
+    // chunks in a single pass before inserting fresh ones.
     const byDoc = new Map<string, CrawlChunkData[]>();
     for (const chunk of chunkData) {
       const group = byDoc.get(chunk.docUrl) ?? [];
@@ -158,8 +167,6 @@ export class ChunkService {
     await this.database.db.transaction(async (tx) => {
       for (const [docUrl, docChunks] of byDoc) {
         const first = docChunks[0];
-
-        const hasContentMd = first.docContentMd != null;
         const hasContentHash = first.docContentHash != null;
 
         const docValues: Record<string, unknown> = {
@@ -169,32 +176,20 @@ export class ChunkService {
           updatedAt: new Date(),
           indexedAt: sql`NOW()`,
         };
-
-        let conflictSet: Record<string, unknown>;
-        if (hasContentMd) {
-          docValues.contentMd = first.docContentMd;
-          docValues.contentHash = sql`md5(${first.docContentMd})`;
-          conflictSet = {
-            title: sql`EXCLUDED.title`,
-            contentMd: sql`EXCLUDED.content_md`,
-            contentHash: sql`md5(EXCLUDED.content_md)`,
-            indexedAt: sql`NOW()`,
-            updatedAt: sql`NOW()`,
-          };
-        } else if (hasContentHash) {
+        const conflictSet: Record<string, unknown> = hasContentHash
+          ? {
+              title: sql`EXCLUDED.title`,
+              contentHash: sql`EXCLUDED.content_hash`,
+              indexedAt: sql`NOW()`,
+              updatedAt: sql`NOW()`,
+            }
+          : {
+              title: sql`EXCLUDED.title`,
+              indexedAt: sql`NOW()`,
+              updatedAt: sql`NOW()`,
+            };
+        if (hasContentHash) {
           docValues.contentHash = first.docContentHash;
-          conflictSet = {
-            title: sql`EXCLUDED.title`,
-            contentHash: sql`EXCLUDED.content_hash`,
-            indexedAt: sql`NOW()`,
-            updatedAt: sql`NOW()`,
-          };
-        } else {
-          conflictSet = {
-            title: sql`EXCLUDED.title`,
-            indexedAt: sql`NOW()`,
-            updatedAt: sql`NOW()`,
-          };
         }
 
         const [doc] = await tx
@@ -206,8 +201,11 @@ export class ChunkService {
           })
           .returning({ id: docs.id });
 
+        // Delete stale chunks before inserting fresh ones so re-imports
+        // never accumulate duplicate rows. Embeddings cascade automatically.
         await tx.delete(chunks).where(eq(chunks.docId, doc.id));
 
+        // Insert new chunks with intra-doc content-hash dedup.
         const seenHashes = new Set<string>();
         for (const chunk of docChunks) {
           const hash = createHash("md5").update(chunk.content).digest("hex");
@@ -215,7 +213,6 @@ export class ChunkService {
           seenHashes.add(hash);
 
           const tokenCount = chunk.content.split(/\s+/).filter(Boolean).length;
-
           await tx.insert(chunks).values({
             docId: doc.id,
             sourceId,
@@ -225,7 +222,6 @@ export class ChunkService {
             chunkIndex: chunk.chunkIndex,
             tokenCount,
           });
-
           chunkCount++;
         }
       }

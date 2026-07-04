@@ -36,6 +36,19 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: valkey/valkey:latest
+    container_name: noesis-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [ "CMD", "valkey-cli", "ping" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   seq:
     image: datalust/seq:latest
     container_name: noesis-seq
@@ -54,6 +67,7 @@ services:
     container_name: noesis-server
     environment:
       DATABASE_URL: "postgres://noesis:noesis_dev@postgres:5432/noesis"
+      REDIS_URL: "redis://redis:6379"
       EMBEDDING_PROVIDER: "${EMBEDDING_PROVIDER:-local}"
       EMBEDDING_MODEL: "${EMBEDDING_MODEL:-Xenova/bge-base-en-v1.5}"
       LOG_SINK: "seq"
@@ -64,6 +78,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       seq:
         condition: service_started
     healthcheck:
@@ -73,6 +89,29 @@ services:
       retries: 5
       start_period: 15s
 
+  worker:
+    build:
+      context: ..
+      dockerfile: apps/server/Dockerfile
+    container_name: noesis-worker
+    command: ["node", "dist/worker.js"]
+    environment:
+      DATABASE_URL: "postgres://noesis:noesis_dev@postgres:5432/noesis"
+      REDIS_URL: "redis://redis:6379"
+      EMBEDDING_PROVIDER: "${EMBEDDING_PROVIDER:-local}"
+      EMBEDDING_MODEL: "${EMBEDDING_MODEL:-Xenova/bge-base-en-v1.5}"
+      LOG_SINK: "seq"
+      SEQ_URL: "http://seq:5341"
+      LOG_LEVEL: "debug"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      seq:
+        condition: service_started
+
 volumes:
   postgres_data:
+  redis_data:
   seq_data:

@@ -6,6 +6,7 @@ import {
   normalizeContentHash,
   extractChunks,
   stripCrawlerNoise,
+  isSitemapUrl,
 } from "../../src/crawler/crawler.js";
 import { chunkMarkdown } from "../../src/importers/chunk-utils.js";
 
@@ -30,6 +31,39 @@ describe("normalizeCrawlConfig", () => {
     expect(config.crawlDelayMs).toBe(250);
     expect(config.allowedHosts).toEqual(["example.com"]);
     expect(config.includeSitemap).toBe(true);
+  });
+});
+
+describe("isSitemapUrl", () => {
+  it("matches standard sitemap.xml", () => {
+    expect(isSitemapUrl("https://example.com/sitemap.xml")).toBe(true);
+  });
+
+  it("matches sitemap-index.xml", () => {
+    expect(isSitemapUrl("https://example.com/sitemap-index.xml")).toBe(true);
+  });
+
+  it("matches sitemap_index.xml", () => {
+    expect(isSitemapUrl("https://example.com/sitemap_index.xml")).toBe(true);
+  });
+
+  it("matches numbered sitemap-0.xml (Google Sitemaps Protocol)", () => {
+    expect(isSitemapUrl("https://example.com/sitemap-0.xml")).toBe(true);
+    expect(isSitemapUrl("https://example.com/charts/sitemap-0.xml")).toBe(true);
+  });
+
+  it("matches multi-digit numbered sitemaps", () => {
+    expect(isSitemapUrl("https://example.com/sitemap-42.xml")).toBe(true);
+  });
+
+  it("matches sitemap with query string", () => {
+    expect(isSitemapUrl("https://example.com/sitemap-0.xml?lang=en")).toBe(true);
+  });
+
+  it("rejects non-sitemap XML URLs", () => {
+    expect(isSitemapUrl("https://example.com/robots.txt")).toBe(false);
+    expect(isSitemapUrl("https://example.com/page.html")).toBe(false);
+    expect(isSitemapUrl("https://example.com/sitemap/foo.xml")).toBe(false);
   });
 });
 

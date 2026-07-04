@@ -13,7 +13,7 @@ import {
 
 const floatVec = customType<{ data: number[] }>({
   dataType() {
-    return "vector";
+    return "vector(768)";
   },
   fromDriver(value: unknown): number[] {
     if (typeof value === "string") {
@@ -64,7 +64,6 @@ export const docs = pgTable(
       .references(() => sources.id, { onDelete: "cascade" }),
     url: text("url").notNull(),
     title: text("title"),
-    contentMd: text("content_md"),
     contentHash: text("content_hash"),
     indexedAt: timestamp("indexed_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
@@ -137,6 +136,7 @@ export const jobs = pgTable(
     maxRetries: integer("max_retries").notNull().default(3),
     durationMs: integer("duration_ms"),
     result: text("result"),
+    bullmqJobId: text("bullmq_job_id"),
     startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }),
     finishedAt: timestamp("finished_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })

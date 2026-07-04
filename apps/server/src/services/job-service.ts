@@ -15,7 +15,7 @@
  *   appendLog()          — inserts a log entry for a job
  *   getJobLogs()         — retrieves recent log entries for a job
  */
-import { eq, desc, and, count, sql } from "drizzle-orm";
+import { eq, desc, and, count, inArray, sql } from "drizzle-orm";
 import { jobs, jobLogs } from "../db/schema.js";
 import type { Database } from "../db/database.js";
 
@@ -69,6 +69,13 @@ export class JobService {
       .limit(limit);
   }
 
+  async updateBullmqJobId(id: string, bullmqJobId: string) {
+    await this.database.db
+      .update(jobs)
+      .set({ bullmqJobId })
+      .where(eq(jobs.id, id));
+  }
+
   async updateJobStatus(id: string, status: string, error?: string) {
     const now = new Date();
     const update: Record<string, unknown> = { status };
@@ -82,7 +89,7 @@ export class JobService {
     const rows = await this.database.db
       .select()
       .from(jobs)
-      .where(and(eq(jobs.sourceId, sourceId), eq(jobs.status, "running")))
+      .where(and(eq(jobs.sourceId, sourceId), inArray(jobs.status, ["pending", "running"])))
       .limit(1);
     return rows[0] ?? null;
   }
@@ -162,6 +169,31 @@ export class JobService {
   async getTotalJobCount() {
     const r = await this.database.db.select({ count: count() }).from(jobs);
     return Number(r[0].count);
+  }
+
+  /**
+   * Marks all jobs that are in `running` or `pending` state as `failed`.
+   * Called on server startup to clean up jobs that were interrupted by a
+   * process restart and would otherwise be orphaned in a terminal-blocking
+   * state forever.
+   *
+   * @returns The number of jobs that were updated.
+   */
+  async markStalledJobsFailed(error = "Server restarted — job was interrupted"): Promise<number> {
+    const stalled = await this.database.db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(inArray(jobs.status, ["running", "pending"]));
+
+    if (stalled.length === 0) return 0;
+
+    const ids = stalled.map((j) => j.id);
+    await this.database.db
+      .update(jobs)
+      .set({ status: "failed", finishedAt: new Date(), error })
+      .where(inArray(jobs.id, ids));
+
+    return stalled.length;
   }
 
   async getAvgImportDuration() {

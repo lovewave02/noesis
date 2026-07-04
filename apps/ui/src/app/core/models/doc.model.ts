@@ -7,12 +7,15 @@ export interface SourceDoc {
 
 export interface DocChunk {
   id: string;
-  docId: string;
-  sourceId: string;
   content: string;
   heading: string | null;
   headingPath: string[];
   chunkIndex: number;
-  tokenCount: number | null;
-  createdAt: string;
+}
+
+export interface DocChunksPage {
+  chunks: DocChunk[];
+  offset: number;
+  limit: number;
+  hasMore: boolean;
 }

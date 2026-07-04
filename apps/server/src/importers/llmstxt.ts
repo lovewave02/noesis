@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chunkMarkdown } from "./chunk-utils.js";
 import type { CrawlChunkData } from "../services/chunk-service.js";
 import { ChunkService } from "../services/chunk-service.js";
@@ -15,19 +16,20 @@ export class LlmsTxtImporter implements Importer {
 
   async import(
     source: Source,
-    _signal?: AbortSignal,
+    signal?: AbortSignal,
     onLog?: (message: string, level?: string) => void,
   ): Promise<ImportResult> {
-    const res = await fetchOrThrow(source.url);
+    const res = await fetchOrThrow(source.url, { signal });
 
     const text = await res.text();
     const { chunks: rawChunks, droppedCount } = chunkMarkdown(text);
 
     const title = text.match(/^#\s+(.+)/m)?.[1]?.trim() ?? source.name;
+    const docHash = createHash("md5").update(text).digest("hex");
     const chunks: CrawlChunkData[] = rawChunks.map((c) => ({
       docUrl: source.url,
       docTitle: title,
-      docContentMd: text,
+      docContentHash: docHash,
       ...c,
     }));
 

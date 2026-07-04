@@ -55,6 +55,7 @@ export async function processPendingChunks(
     const texts = batch.map((r) => r.content);
     const vectors = await provider.embed(texts);
 
+    let inserted = 0;
     for (let i = 0; i < batch.length; i++) {
       const chunkId = batch[i].id;
       const vector = vectors[i];
@@ -69,6 +70,17 @@ export async function processPendingChunks(
           vector,
         })
         .onConflictDoNothing();
+      inserted++;
+    }
+
+    // If no embeddings were written for the entire batch the provider is
+    // returning empty vectors for every item — continuing would cause an
+    // infinite loop (the same chunks would be fetched again next iteration).
+    // Break out and surface a descriptive error instead.
+    if (inserted === 0) {
+      throw new Error(
+        `Embedding provider returned empty vectors for all ${batch.length} chunks in batch — aborting to prevent infinite loop`,
+      );
     }
 
     total += batch.length;

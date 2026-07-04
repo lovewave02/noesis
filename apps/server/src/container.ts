@@ -28,6 +28,7 @@ import { UrlListImporter } from "./importers/url-list.js";
 import { LocalFilesystemImporter } from "./importers/local-filesystem.js";
 import { AzureDevOpsProvider } from "./crawler/providers/azure-devops-provider.js";
 import { GithubProvider } from "./crawler/providers/github-provider.js";
+import { importQueue } from "./queue/import-queue.js";
 
 export function buildContainer() {
   const container = createContainer({ injectionMode: "PROXY" });
@@ -35,6 +36,7 @@ export function buildContainer() {
   container.register({
     config: asValue(config),
     logger: asValue(logger),
+    importQueue: asValue(importQueue),
   });
 
   container.register({
