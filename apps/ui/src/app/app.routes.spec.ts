@@ -57,6 +57,17 @@ describe('routes / breadcrumbs', () => {
     return harness.fixture.debugElement.query(By.directive(type)).componentInstance as T;
   }
 
+  /**
+   * Flushes every open /api/jobs request. The AppShell layout route loads the
+   * job list app-wide (in addition to any page-level load), so these tests can
+   * see more than one request for it.
+   */
+  function flushJobs(jobs: unknown[]): void {
+    httpTesting.match('/api/jobs').forEach((req) => {
+      if (!req.cancelled) req.flush(jobs);
+    });
+  }
+
   it('/ activates the Dashboard with the "Dashboard" breadcrumb', async () => {
     const harness = await RouterTestingHarness.create('/');
     expect(activatedComponent(harness, Dashboard)).toBeTruthy();
@@ -75,7 +86,7 @@ describe('routes / breadcrumbs', () => {
 
   it('/jobs activates JobsList with "Knowledge Base > Jobs"', async () => {
     const harness = await RouterTestingHarness.create('/jobs');
-    httpTesting.expectOne('/api/jobs').flush([]);
+    flushJobs([]);
     httpTesting.expectOne('/api/sources').flush([]);
     expect(activatedComponent(harness, JobsList)).toBeTruthy();
     expect(breadcrumbLabelsFor(TestBed.inject(ActivatedRoute))).toEqual([
@@ -86,7 +97,7 @@ describe('routes / breadcrumbs', () => {
 
   it('/jobs/:id activates JobDetail with "Knowledge Base > Jobs > Details"', async () => {
     const harness = await RouterTestingHarness.create('/jobs/j1');
-    httpTesting.expectOne('/api/jobs').flush([{
+    flushJobs([{
       id: 'j1',
       sourceId: null,
       type: 'import',
@@ -152,7 +163,7 @@ describe('routes / breadcrumbs', () => {
       latestJobStatus: null,
       latestJobDurationMs: null,
     });
-    httpTesting.expectOne('/api/jobs').flush([]);
+    flushJobs([]);
 
     expect(activatedComponent(harness, SourceDetail)).toBeTruthy();
     expect(breadcrumbLabelsFor(TestBed.inject(ActivatedRoute))).toEqual([
