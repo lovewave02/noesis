@@ -2,7 +2,6 @@ import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { ConfirmationService, MessageService } from 'primeng/api';
 import { Button } from 'primeng/button';
 import { Toolbar } from 'primeng/toolbar';
-import { Tooltip } from 'primeng/tooltip';
 import { AgGridAngular } from 'ag-grid-angular';
 import type { ColDef } from 'ag-grid-community';
 import type { Job, JobStatus } from '../../core/models/job.model';
@@ -47,7 +46,6 @@ function durationFormatter(params: { value: number | null | undefined }): string
     AgGridAngular,
     Button,
     Toolbar,
-    Tooltip,
     StatusBadgeRenderer,
     JobActionsRenderer,
     JobSourceLinkRenderer,
