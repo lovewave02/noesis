@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { chunks, docs, sources, embeddings } from "../db/schema.js";
 import type { Database } from "../db/database.js";
 import type { EmbeddingService } from "./embedding-service.js";
 import type { EmbeddingProvider } from "../embedding/index.js";
+import { cleanFtsQuery, lastTokenPrefix } from "../search/query-preprocessing.js";
 
 export interface SearchResult {
   sourceName: string;
@@ -77,11 +78,21 @@ export class SearchService {
     this.embeddingService = embeddingService;
   }
 
+  private buildFtsTsQuery(searchQuery: string): SQL {
+    const cleaned = cleanFtsQuery(searchQuery);
+    const prefix = lastTokenPrefix(cleaned);
+    if (prefix) {
+      return sql`(websearch_to_tsquery('english', ${cleaned}) || to_tsquery('english', ${prefix}))`;
+    }
+    return sql`websearch_to_tsquery('english', ${cleaned})`;
+  }
+
   async searchByText(
     searchQuery: string,
     limit = 10,
     sourceName?: string,
   ): Promise<SearchResult[]> {
+    const tsQuery = this.buildFtsTsQuery(searchQuery);
     const result = await this.database.db.execute<SearchResultRow>(sql`
       SELECT
         c.id          AS chunk_id,
@@ -90,12 +101,11 @@ export class SearchService {
         d.url         AS doc_url,
         d.title       AS doc_title,
         s.name        AS source_name,
-        ts_rank(to_tsvector('english', c.content),
-                plainto_tsquery('english', ${searchQuery})) AS score
+        ts_rank(to_tsvector('english', c.content), ${tsQuery}) AS score
       FROM ${chunks} c
       JOIN ${docs} d ON d.id = c.doc_id
       JOIN ${sources} s ON s.id = c.source_id
-      WHERE to_tsvector('english', c.content) @@ plainto_tsquery('english', ${searchQuery})
+      WHERE to_tsvector('english', c.content) @@ ${tsQuery}
       ${sourceName ? sql`AND s.name = ${sourceName}` : sql``}
       ORDER BY score DESC
       LIMIT ${limit}
