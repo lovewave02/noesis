@@ -82,11 +82,24 @@ Migrations (hand-rolled, idempotent): `src/db/migrations.ts`
 
 ### `src/services/search-service.ts`
 **Tables:** chunks, docs, sources, embeddings (all read-only)  
-**DB access:** `db.execute(sql\`...\`)` only — FTS (`to_tsvector`, `ts_rank`, `@@`) and pgvector (`<=>`) have no Drizzle ORM equivalent  
+**DB access:** `db.execute(sql\`...\`)` only — FTS (`websearch_to_tsquery`, `ts_rank`, `@@`) and pgvector (`<=>`) have no Drizzle ORM equivalent  
 **Key methods:**
-- `searchDocs(query, limit, sourceName?)` — tries vector search first, falls back to FTS
-- `searchByText(...)` — Postgres FTS with optional source name filter
+- `searchDocs(query, limit, sourceName?)` — full **hybrid search**: optional LLM query generation (`QueryGenService`), then vector + FTS legs in parallel, RRF fusion (k=60), content-hash dedup, optional cross-encoder rerank (`RerankService`), MMR diversification (λ=0.7). Falls back to FTS-only when embedding fails.
+- `searchByText(...)` — Postgres FTS via `websearch_to_tsquery` (quoted phrases, OR, `-negation`); question boilerplate is stripped first (`src/search/query-preprocessing.ts`) and the last token gets `:*` prefix matching
 - `searchByVector(...)` — pgvector cosine similarity; `floatVec` custom type handles `[...]` serialisation
+
+**Pipeline (hybrid path):**
+```
+searchDocs(query)
+  → QueryGenService.generateQueries(query)      QUERY_GEN_PROVIDER: none (default) | ollama | claude
+    strategies: rewrite | multi-query (RRF-merged across queries) | hyde
+  → embed query text (vector leg, full natural language)
+  → in parallel: searchByVectorInternal + searchByText (each limit × HYBRID_FETCH_MULTIPLIER, default 4)
+  → rrfMerge (k=60) → dedup by content MD5
+  → optional RerankService (RERANK_ENABLED, cross-encoder Xenova/ms-marco-MiniLM-L-6-v2, top RERANK_TOP_N)
+  → mmrDiversity (λ=0.7) → top limit
+```
+All stages degrade gracefully: query-gen failure/timeout falls back to the raw query, rerank failure keeps the RRF order.
 
 ### `src/services/stats-service.ts`
 **Tables:** docs, chunks, embeddings (counts); delegates source/job stats to other services  
@@ -115,29 +128,54 @@ The `floatVec` custom type in `schema.ts` serialises `number[]` ↔ `"[1,2,3]"` 
 
 ---
 
-## Import Pipeline
+## Import Pipeline (BullMQ, two processes)
 
+Imports run in a **separate worker process** connected via a BullMQ queue in
+Redis. A deployment needs **server + worker + Redis + Postgres**; locally,
+`pnpm dev:all` starts server, worker, and UI together.
+
+**Server process (enqueue):**
 ```
 POST /api/sources/:id/import
   → ImportService.triggerImport()
-  → JobRunner.runImport(sourceId)
-    → JobService.createJob()
-    → getImporter(source.importerType)   ← src/importers/registry.ts
-    → importer.import(source)
-      → fetches + chunks + saves via ChunkService.saveChunks()
-      → returns ImportResult { chunkCount, chunksDropped? }
-    → EmbeddingService.embedUnembeddedChunks(sourceId)
-    → JobService.completeJob(id, durationMs, resultJson)
-    → SourceService.updateLastImported(sourceId)
+  → JobRunner.runImport(sourceId)           src/pipeline/job-runner.ts
+    → JobService.createJob()                Postgres row, status=pending
+    → importQueue.add({ sourceId, jobId })  src/queue/import-queue.ts (queue "import")
+    → JobService.updateBullmqJobId()
 ```
 
-**Crawler-based importers** (importer_type = `"crawler"`) go through a different path:
+**Worker process (`src/worker.ts`, `pnpm dev:worker` / `node dist/worker.js`):**
 ```
-  → POST http://crawler:3001/jobs/crawl   (Node.js Playwright crawler)
-  → crawler writes chunks directly to Postgres
-  → server polls for completion
-  → proceeds to embed step
+BullMQ Worker picks up { sourceId, jobId }
+  → JobService.updateJobStatus(jobId, "running") + progress frame
+  → getImporter(source.importerType)        src/importers/registry.ts
+  → importer.import(source, signal, onLog)  Playwright crawling happens here
+  → EmbeddingService.embedUnembeddedChunks(sourceId)
+  → JobService.completeJob() + SourceService.updateLastImported()
+  → retries: failJob + re-enqueue with exponential backoff delay (same Postgres jobId)
 ```
+
+**Event flow back to the UI (`src/pipeline/job-events.ts`):**
+```
+worker: job.updateProgress({type:"status"|"log", ...})   intermediate, droppable
+BullMQ QueueEvents (Redis pub/sub)
+  → startJobEventsBridge() in the server process
+    - "progress"           → forwards running/log frames
+    - "completed"/"failed" → re-emits TERMINAL status from the authoritative
+                             Postgres row (survives dropped progress frames)
+  → jobEvents (in-process EventEmitter)
+  → GET /api/jobs/stream (SSE, routes/jobs.ts) → JobsStore (UI)
+```
+The UI additionally polls every 20s while jobs are active (fallback), and the
+dashboard queue-health widget warns when imports are queued with 0 workers.
+
+**Cancellation:** server marks the Postgres row cancelled (+ removes the BullMQ
+job if still pending); the worker polls the row every 3s and aborts via
+`AbortController`.
+
+**Queue config** (`src/queue/import-queue.ts`): `attempts: 1` (retries are
+managed in Postgres), `removeOnComplete/Fail: {count: 200}`. Redis connection
+options come from `REDIS_URL` (`src/queue/connection.ts`).
 
 ---
 
@@ -158,10 +196,10 @@ In-memory `Map<sourceId, cron.ScheduledTask>`. Fires `JobRunner.runImport(source
 | Route file | Services used |
 |---|---|
 | `routes/sources.ts` | `SourceService`, `ImportService`, `Scheduler`, `ChunkService` |
-| `routes/jobs.ts` | `JobService` |
+| `routes/jobs.ts` | `JobService`, `ImportService`, `JobRunner` (cancel); SSE stream fed by `jobEvents` |
 | `routes/search.ts` | `SearchService` |
 | `routes/stats.ts` | `StatsService` |
-| `routes/healthz.ts` | `Database` (db.execute), `EmbeddingService` |
+| `routes/healthz.ts` | `Database` (db.execute), `EmbeddingService`, `importQueue` (queue depth + worker liveness) |
 | `routes/internal.ts` | `ChunkService`, `EmbeddingService` (crawler callback) |
 
 Routes contain **zero direct DB calls** — all DB access goes through services.
