@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterEach, afterAll } from "vitest";
+import { sql } from "drizzle-orm";
 import { setupTestDb, truncateAll, teardownTestDb } from "./helpers/db.js";
 import { SourceService } from "../../src/services/source-service.js";
 import type { Database } from "../../src/db/database.js";
@@ -52,9 +53,8 @@ describe("SourceService (integration)", () => {
     expect(first).toBeTruthy();
 
     await expect(
-      database.query(
-        "INSERT INTO sources (name, url) VALUES ($1, $2)",
-        ["Docs dup", "https://example.com/a"],
+      database.db.execute(
+        sql`INSERT INTO sources (name, url) VALUES (${"Docs dup"}, ${"https://example.com/a"})`,
       ),
     ).rejects.toThrow();
   });

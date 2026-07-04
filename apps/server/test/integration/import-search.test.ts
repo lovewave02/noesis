@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterEach, afterAll } from "vitest";
+import { sql } from "drizzle-orm";
 import { setupTestDb, truncateAll, teardownTestDb } from "./helpers/db.js";
 import { ChunkService } from "../../src/services/chunk-service.js";
 import { SourceService } from "../../src/services/source-service.js";
@@ -21,7 +22,8 @@ describe("import -> embed -> search (integration)", () => {
     embeddingService = new EmbeddingService({
       config: {
         EMBEDDING_PROVIDER: "local",
-        EMBEDDING_MODEL: "Xenova/all-MiniLM-L6-v2",
+        // Must be a 768-dim model — the embeddings.vector column is vector(768).
+        EMBEDDING_MODEL: "Xenova/bge-base-en-v1.5",
       } as Config,
       database,
     });
@@ -60,10 +62,10 @@ describe("import -> embed -> search (integration)", () => {
     const embeddedCount = await embeddingService.embedUnembeddedChunks(source.id);
     expect(embeddedCount).toBe(1);
 
-    const embeddingsRow = await database.query<{ count: number }>(
-      "SELECT COUNT(*)::int AS count FROM embeddings",
+    const embeddingsRow = await database.db.execute<{ count: number }>(
+      sql`SELECT COUNT(*)::int AS count FROM embeddings`,
     );
-    expect(embeddingsRow.rows[0].count).toBe(1);
+    expect((embeddingsRow.rows[0] as { count: number }).count).toBe(1);
 
     const results = await searchService.searchDocs("how do I install the CLI?");
 
