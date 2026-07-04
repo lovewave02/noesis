@@ -46,6 +46,11 @@ export interface JobEventsBridgeDeps {
    * progress frame.
    */
   getJobRow?: (jobId: string) => Promise<JobRowLike | null>;
+  /**
+   * Redis connection options override. Defaults to the configured
+   * REDIS_URL; tests use this to isolate on a separate Redis database.
+   */
+  connection?: ReturnType<typeof createRedisConnection>;
 }
 
 /**
@@ -96,7 +101,7 @@ export function startJobEventsBridge(deps: JobEventsBridgeDeps = {}): void {
   const getJobRow = deps.getJobRow;
 
   queueEvents = new QueueEvents(IMPORT_QUEUE_NAME, {
-    connection: createRedisConnection(),
+    connection: deps.connection ?? createRedisConnection(),
   });
 
   queueEvents.on("progress", ({ jobId: _bullmqId, data }: { jobId: string; data: unknown }) => {

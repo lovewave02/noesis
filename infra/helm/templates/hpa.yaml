@@ -1,0 +1,36 @@
+{{- if .Values.hpa.enabled }}
+# Server-only HPA. Safe to scale the server horizontally: job claim is
+# Redis-backed (BullMQ worker locks) and SSE events reach every replica via
+# QueueEvents. Scale workers by raising worker.replicaCount deliberately —
+# each concurrent crawler job spawns a Chromium instance.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "noesis.fullname" . }}-server
+  labels:
+    {{- include "noesis.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "noesis.fullname" . }}-server
+  minReplicas: {{ .Values.hpa.minReplicas }}
+  maxReplicas: {{ .Values.hpa.maxReplicas }}
+  metrics:
+    {{- with .Values.hpa.targetCPUUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ . }}
+    {{- end }}
+    {{- with .Values.hpa.targetMemoryUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ . }}
+    {{- end }}
+{{- end }}

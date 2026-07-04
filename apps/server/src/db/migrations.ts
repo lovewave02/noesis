@@ -158,6 +158,11 @@ const ADD_BULLMQ_JOB_ID = `
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS bullmq_job_id text;
 `;
 
+const ADD_JOB_CLAIM_COLUMNS = `
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS claimed_at timestamptz;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS claimed_by text;
+`;
+
 export async function runMigrations(pool: pg.Pool): Promise<void> {
   console.log("Running migrations...");
 
@@ -208,6 +213,9 @@ export async function runMigrations(pool: pg.Pool): Promise<void> {
 
   await pool.query(ADD_BULLMQ_JOB_ID);
   console.log("  ✓ jobs.bullmq_job_id (column added)");
+
+  await pool.query(ADD_JOB_CLAIM_COLUMNS);
+  console.log("  ✓ jobs.claimed_at + jobs.claimed_by (columns added)");
 
   console.log("\nAll migrations complete.");
 }

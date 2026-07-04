@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "noesis.fullname" . }}-worker
+  labels:
+    {{- include "noesis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "noesis.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "noesis.labels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Give in-flight imports time to finish; the worker closes gracefully
+      # on SIGTERM and BullMQ re-queues anything it could not finish.
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: worker
+          image: {{ include "noesis.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["node", "dist/worker.js"]
+          envFrom:
+            - configMapRef:
+                name: {{ include "noesis.fullname" . }}-config
+          env:
+            {{- include "noesis.env" . | nindent 12 }}
+            # Chromium in containers: no setuid sandbox available. The
+            # crawler adds --no-sandbox to the Playwright launch args when
+            # this is set (src/crawler/crawler.ts).
+            - name: CHROMIUM_NO_SANDBOX
+              value: "1"
+          volumeMounts:
+            # Chromium crashes with the default 64MB /dev/shm in containers.
+            - name: dshm
+              mountPath: /dev/shm
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.worker.shmSizeLimit }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

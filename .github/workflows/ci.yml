@@ -129,6 +129,24 @@ jobs:
             --title "$TAG" \
             --generate-notes
 
+  helm:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Helm lint
+        run: helm lint infra/helm
+
+      - name: Helm template renders
+        run: >-
+          helm template ci-check infra/helm
+          --set secrets.databaseUrl=postgres://ci
+          --set secrets.redisUrl=redis://ci
+          > /dev/null
+
   ui:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest

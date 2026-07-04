@@ -137,6 +137,8 @@ export const jobs = pgTable(
     durationMs: integer("duration_ms"),
     result: text("result"),
     bullmqJobId: text("bullmq_job_id"),
+    claimedAt: timestamp("claimed_at", { withTimezone: true, mode: "date" }),
+    claimedBy: text("claimed_by"),
     startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }),
     finishedAt: timestamp("finished_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })

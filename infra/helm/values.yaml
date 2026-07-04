@@ -1,0 +1,85 @@
+# Default values for the noesis chart.
+#
+# The app is two processes from one image:
+#   - server: Fastify API + UI + SSE (node dist/index.js)
+#   - worker: BullMQ import worker incl. Playwright/Chromium (node dist/worker.js)
+# Both need Postgres (pgvector) and Redis, which this chart does NOT deploy —
+# point databaseUrl/redisUrl at managed or separately deployed instances.
+
+image:
+  repository: ghcr.io/gravionlabs/noesis
+  tag: ""            # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Server replicas can scale out (SSE fan-out is Redis-backed via BullMQ
+# QueueEvents). Keep workers at 1 unless import throughput requires more;
+# each import job may spawn a Chromium instance.
+server:
+  replicaCount: 1
+  resources:
+    requests:
+      memory: 512Mi
+      cpu: 250m
+    limits:
+      memory: 2Gi
+      cpu: 2
+
+worker:
+  replicaCount: 1
+  # WORKER_CONCURRENCY: each concurrent crawler job spawns Chromium — keep low.
+  concurrency: 2
+  resources:
+    requests:
+      memory: 1Gi
+      cpu: 500m
+    limits:
+      memory: 4Gi
+      cpu: 2
+  # Chromium in containers needs a real /dev/shm. Mounted as emptyDir.
+  shmSizeLimit: 1Gi
+
+service:
+  type: ClusterIP
+  port: 5000
+
+# --- Configuration (ConfigMap) ---
+config:
+  logLevel: info
+  embeddingProvider: local
+  embeddingModel: Xenova/bge-base-en-v1.5
+  embeddingDimensions: 768
+  serveUi: "true"
+  # Public base URL used in generated links/docs.
+  serverUrl: http://localhost:5000
+  # Extra environment variables added verbatim to the ConfigMap.
+  extra: {}
+
+# --- Secrets ---
+# Set these via --set-string / a values override / an external secret manager.
+# If existingSecret is set, the chart's Secret is not rendered and env vars
+# are sourced from the named secret instead (same keys).
+secrets:
+  existingSecret: ""
+  databaseUrl: ""      # e.g. postgres://noesis:...@postgres:5432/noesis
+  redisUrl: ""         # e.g. redis://redis:6379
+  apiKey: ""           # x-api-key shared secret for /mcp and /api/internal/*
+  openaiApiKey: ""
+  anthropicApiKey: ""
+  githubToken: ""
+  azureDevopsToken: ""
+
+# --- Autoscaling (server only; disabled by default) ---
+# Safe to enable for the server: job claim is Redis-backed (BullMQ) and SSE
+# events reach every replica via QueueEvents.
+hpa:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 80
+  targetMemoryUtilizationPercentage: 80
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: noesis
+description: Noesis documentation knowledge base — Fastify API server + BullMQ import worker
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

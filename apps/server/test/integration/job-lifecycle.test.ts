@@ -29,6 +29,11 @@ import type { Database } from "../../src/db/database.js";
 
 const TEST_TIMEOUT_MS = 30_000;
 
+// Isolate the test on Redis database 15: a locally running dev worker listens
+// on the same "import" queue in database 0 and would otherwise race the
+// in-test worker for our jobs.
+const testConnection = () => ({ ...createRedisConnection(), db: 15 });
+
 function waitForStatus(status: string, timeoutMs = 15_000): Promise<JobStatusEvent> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -59,7 +64,7 @@ describe("import job lifecycle (integration)", () => {
     sourceService = new SourceService({ database });
 
     queue = new Queue<ImportJobData>(IMPORT_QUEUE_NAME, {
-      connection: createRedisConnection(),
+      connection: testConnection(),
     });
     await queue.obliterate({ force: true });
 
@@ -69,6 +74,7 @@ describe("import job lifecycle (integration)", () => {
         return job?.data ?? null;
       },
       getJobRow: (jobId) => jobService.getJob(jobId),
+      connection: testConnection(),
     });
   }, TEST_TIMEOUT_MS);
 
@@ -105,7 +111,7 @@ describe("import job lifecycle (integration)", () => {
     worker = new Worker<ImportJobData>(
       IMPORT_QUEUE_NAME,
       async (bullJob) => processor(bullJob.data, bullJob),
-      { connection: createRedisConnection() },
+      { connection: testConnection() },
     );
     return worker;
   }

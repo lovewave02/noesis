@@ -158,7 +158,13 @@ export function normalizeCrawlConfig(config: CrawlConfig = {}): NormalizedCrawlC
 async function crawlDocs(startUrl: string, config: CrawlConfig = {}): Promise<CrawlResult> {
   const options = normalizeCrawlConfig(config);
   const start = normalizeUrl(startUrl);
-  const browser = await chromium.launch();
+  // CHROMIUM_NO_SANDBOX=1 is required in containers without a setuid sandbox
+  // (e.g. Kubernetes); see infra/helm/values.yaml.
+  const launchArgs =
+    process.env.CHROMIUM_NO_SANDBOX === "1" || process.env.CHROMIUM_NO_SANDBOX === "true"
+      ? ["--no-sandbox"]
+      : [];
+  const browser = await chromium.launch({ args: launchArgs });
 
   try {
     const queue: CrawlTarget[] = [{ url: start, depth: 0 }];

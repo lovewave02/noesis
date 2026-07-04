@@ -12,6 +12,7 @@
  *   pnpm worker          (dev, with tsx watch)
  *   node dist/worker.js  (production)
  */
+import os from "node:os";
 import { Worker } from "bullmq";
 import { buildContainer } from "./container.js";
 import { logger as _logger } from "./logger.js";
@@ -79,7 +80,7 @@ async function processImport(bullJob: BullJob<ImportJobData>) {
     return;
   }
 
-  await jobService.updateJobStatus(jobId, "running");
+  await jobService.claimJob(jobId, os.hostname());
   await emitStatus("running", { startedAt: new Date(startedAt).toISOString() });
 
   logger.info({ jobId, sourceId, importerType: source.importerType }, "Worker: starting import");

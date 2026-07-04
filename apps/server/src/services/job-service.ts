@@ -76,6 +76,19 @@ export class JobService {
       .where(eq(jobs.id, id));
   }
 
+  /**
+   * Marks a job as running and records which worker (hostname/pod name)
+   * claimed it. BullMQ's worker lock guarantees at-most-once processing;
+   * claimed_by exists purely for observability across replicas.
+   */
+  async claimJob(id: string, claimedBy: string) {
+    const now = new Date();
+    await this.database.db
+      .update(jobs)
+      .set({ status: "running", startedAt: now, claimedAt: now, claimedBy })
+      .where(eq(jobs.id, id));
+  }
+
   async updateJobStatus(id: string, status: string, error?: string) {
     const now = new Date();
     const update: Record<string, unknown> = { status };

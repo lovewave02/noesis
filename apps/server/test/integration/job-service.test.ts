@@ -78,6 +78,19 @@ describe("JobService (integration)", () => {
     expect(updated?.finishedAt).toBeTruthy();
   });
 
+  it("claimJob marks the job running and records the claiming worker", async () => {
+    const source = await createSource();
+    const job = await jobService.createJob({ sourceId: source.id });
+
+    await jobService.claimJob(job.id, "worker-host-1");
+
+    const claimed = await jobService.getJob(job.id);
+    expect(claimed?.status).toBe("running");
+    expect(claimed?.claimedBy).toBe("worker-host-1");
+    expect(claimed?.claimedAt).toBeTruthy();
+    expect(claimed?.startedAt).toBeTruthy();
+  });
+
   it("counts total jobs", async () => {
     const source = await createSource();
     await jobService.createJob({ sourceId: source.id });
