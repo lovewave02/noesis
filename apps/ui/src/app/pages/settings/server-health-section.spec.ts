@@ -14,6 +14,7 @@ const HEALTH: HealthInfo = {
   dimensions: 768,
   schedulerRunning: true,
   pendingJobs: 2,
+  queue: { waiting: 0, active: 0, delayed: 0, failed: 0, workers: 1 },
   totalSources: 5,
 };
 

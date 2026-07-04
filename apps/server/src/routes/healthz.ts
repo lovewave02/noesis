@@ -1,11 +1,43 @@
 import type { FastifyInstance } from "fastify";
 import { sql } from "drizzle-orm";
+import type { Queue } from "bullmq";
 import type { Config } from "../config/index.js";
 import type { Database } from "../db/database.js";
 import type { Scheduler } from "../pipeline/scheduler.js";
 import type { EmbeddingService } from "../services/embedding-service.js";
 import type { JobService } from "../services/job-service.js";
 import type { SourceService } from "../services/source-service.js";
+import type { ImportJobData } from "../queue/import-queue.js";
+
+export interface QueueHealth {
+  waiting: number;
+  active: number;
+  delayed: number;
+  failed: number;
+  workers: number;
+}
+
+/**
+ * Reads queue depth + connected-worker count from BullMQ/Redis.
+ * Returns null when Redis is unreachable.
+ */
+async function getQueueHealth(importQueue: Queue<ImportJobData>): Promise<QueueHealth | null> {
+  try {
+    const [counts, workers] = await Promise.all([
+      importQueue.getJobCounts("waiting", "active", "delayed", "failed"),
+      importQueue.getWorkers(),
+    ]);
+    return {
+      waiting: counts.waiting ?? 0,
+      active: counts.active ?? 0,
+      delayed: counts.delayed ?? 0,
+      failed: counts.failed ?? 0,
+      workers: workers.length,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function registerHealthzRoutes(
   app: FastifyInstance,
@@ -16,7 +48,16 @@ export function registerHealthzRoutes(
     embeddingService,
     jobService,
     sourceService,
-  }: { config: Config; database: Database; scheduler: Scheduler; embeddingService: EmbeddingService; jobService: JobService; sourceService: SourceService },
+    importQueue,
+  }: {
+    config: Config;
+    database: Database;
+    scheduler: Scheduler;
+    embeddingService: EmbeddingService;
+    jobService: JobService;
+    sourceService: SourceService;
+    importQueue: Queue<ImportJobData>;
+  },
 ) {
   app.get("/healthz/live", async () => ({ status: "alive" }));
 
@@ -36,6 +77,11 @@ export function registerHealthzRoutes(
       checks.embedding = "unreachable";
     }
 
+    const queue = await getQueueHealth(importQueue);
+    if (!queue) {
+      checks.redis = "unreachable";
+    }
+
     const degraded = Object.keys(checks).length > 0;
 
     const body = {
@@ -48,6 +94,7 @@ export function registerHealthzRoutes(
       schedulerLeader: scheduler.isLeader(),
       pendingJobs: await jobService.getPendingJobCount(),
       totalSources: await sourceService.getTotalSourceCount(),
+      queue,
     };
 
     if (degraded) {

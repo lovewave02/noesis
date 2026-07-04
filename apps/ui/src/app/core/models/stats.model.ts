@@ -8,6 +8,14 @@ export interface AggregateStats {
   storageBytes: number;
 }
 
+export interface QueueHealthInfo {
+  waiting: number;
+  active: number;
+  delayed: number;
+  failed: number;
+  workers: number;
+}
+
 export interface HealthInfo {
   status: string;
   provider: string;
@@ -16,4 +24,6 @@ export interface HealthInfo {
   schedulerRunning: boolean;
   pendingJobs: number;
   totalSources: number;
+  /** BullMQ queue metrics; null when Redis is unreachable. */
+  queue: QueueHealthInfo | null;
 }
