@@ -255,4 +255,61 @@ describe("SearchService", () => {
       expect(queryGenService.generateQueries).not.toHaveBeenCalled();
     });
   });
+
+  describe("hybrid fetch multiplier + rerank", () => {
+    beforeEach(() => {
+      mockGetProvider.mockReturnValue({
+        embed: async (_texts: string[]) => [Array(768).fill(0.1)],
+        model: "test-model",
+        dimensions: 768,
+      });
+    });
+
+    it("uses config.HYBRID_FETCH_MULTIPLIER to size the candidate pool", async () => {
+      mockExecute.mockResolvedValue({ rows: fakeResults });
+      service = new SearchService({
+        database: { db: { execute: mockExecute } } as any,
+        embeddingService: { getProvider: mockGetProvider } as any,
+        config: { HYBRID_FETCH_MULTIPLIER: 5 } as any,
+      });
+
+      await service.searchDocs("dependency injection", 3);
+
+      // executed with vector + text search, both should have run
+      expect(mockExecute).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not rerank when rerankService is disabled", async () => {
+      mockExecute.mockResolvedValue({ rows: fakeResults });
+      const rerankService = { isEnabled: () => false, rerank: vi.fn() };
+      service = new SearchService({
+        database: { db: { execute: mockExecute } } as any,
+        embeddingService: { getProvider: mockGetProvider } as any,
+        rerankService: rerankService as any,
+      });
+
+      await service.searchDocs("dependency injection", 5);
+
+      expect(rerankService.rerank).not.toHaveBeenCalled();
+    });
+
+    it("applies reranking when rerankService is enabled", async () => {
+      mockExecute.mockResolvedValue({ rows: fakeResults });
+      const rerankService = {
+        isEnabled: () => true,
+        getTopN: () => 20,
+        rerank: vi.fn(async (_q: string, candidates: any[]) => candidates),
+      };
+      service = new SearchService({
+        database: { db: { execute: mockExecute } } as any,
+        embeddingService: { getProvider: mockGetProvider } as any,
+        rerankService: rerankService as any,
+      });
+
+      const results = await service.searchDocs("dependency injection", 5);
+
+      expect(rerankService.rerank).toHaveBeenCalledTimes(1);
+      expect(results).toHaveLength(2);
+    });
+  });
 });

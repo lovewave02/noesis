@@ -33,6 +33,17 @@ const envSchema = z.object({
 
   ANTHROPIC_API_KEY: z.string().default(""),
 
+  HYBRID_FETCH_MULTIPLIER: z.coerce.number().default(4),
+
+  RERANK_ENABLED: z
+    .string()
+    .transform((v) => v === "true" || v === "1")
+    .default("false"),
+
+  RERANK_MODEL: z.string().default("Xenova/ms-marco-MiniLM-L-6-v2"),
+
+  RERANK_TOP_N: z.coerce.number().default(20),
+
   GITHUB_TOKEN: z.string().default(""),
 
   AZURE_DEVOPS_TOKEN: z.string().default(""),

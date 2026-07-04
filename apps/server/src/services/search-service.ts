@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
 import { chunks, docs, sources, embeddings } from "../db/schema.js";
 import type { Database } from "../db/database.js";
+import type { Config } from "../config/index.js";
 import type { EmbeddingService } from "./embedding-service.js";
 import type { QueryGenService } from "./query-gen-service.js";
+import type { RerankService } from "./rerank-service.js";
 import type { EmbeddingProvider } from "../embedding/index.js";
 import { cleanFtsQuery, lastTokenPrefix } from "../search/query-preprocessing.js";
 
@@ -49,7 +51,7 @@ function mapRow(r: SearchResultRow): SearchResult {
 
 const RRF_K = 60;
 const MMR_LAMBDA = 0.7;
-const HYBRID_FETCH_MULTIPLIER = 2;
+const DEFAULT_HYBRID_FETCH_MULTIPLIER = 4;
 
 function cosineSimilarity(a: number[], b: number[]): number {
   let dot = 0;
@@ -68,19 +70,28 @@ export class SearchService {
   private database: Database;
   private embeddingService: EmbeddingService;
   private queryGenService?: QueryGenService;
+  private rerankService?: RerankService;
+  private hybridFetchMultiplier: number;
 
   constructor({
     database,
     embeddingService,
     queryGenService,
+    rerankService,
+    config,
   }: {
     database: Database;
     embeddingService: EmbeddingService;
     queryGenService?: QueryGenService;
+    rerankService?: RerankService;
+    config?: Config;
   }) {
     this.database = database;
     this.embeddingService = embeddingService;
     this.queryGenService = queryGenService;
+    this.rerankService = rerankService;
+    this.hybridFetchMultiplier =
+      config?.HYBRID_FETCH_MULTIPLIER ?? DEFAULT_HYBRID_FETCH_MULTIPLIER;
   }
 
   private buildFtsTsQuery(searchQuery: string): SQL {
@@ -250,7 +261,7 @@ export class SearchService {
     limit: number,
     sourceName?: string,
   ): Promise<SearchResult[]> {
-    const fetchLimit = Math.max(limit, Math.ceil(limit * HYBRID_FETCH_MULTIPLIER));
+    const fetchLimit = Math.max(limit, Math.ceil(limit * this.hybridFetchMultiplier));
 
     const [vectorResults, textResults] = await Promise.all([
       this.searchByVectorInternal(queryVector, fetchLimit, sourceName),
@@ -265,8 +276,14 @@ export class SearchService {
     );
 
     const deduped = this.deduplicateByContent(merged);
-    const candidates = deduped.slice(0, limit * 2);
-    return this.mmrDiversity(candidates, limit, vectorMap);
+
+    let candidates = deduped;
+    if (this.rerankService?.isEnabled()) {
+      const pool = deduped.slice(0, this.rerankService.getTopN());
+      candidates = await this.rerankService.rerank(queryText, pool);
+    }
+
+    return this.mmrDiversity(candidates.slice(0, limit * 2), limit, vectorMap);
   }
 
   private rrfMerge(
