@@ -59,6 +59,10 @@ jobs:
           upload-results: false
           publish-results: false
 
+      - name: Generate coverage
+        if: success()
+        run: pnpm coverage
+
       - name: Upload test results artifact
         if: always()
         continue-on-error: true
