@@ -132,3 +132,90 @@ describe('JobsStore SSE lifecycle', () => {
     store.disconnectSse();
   });
 });
+
+describe('JobsStore state and actions', () => {
+  let httpTesting: HttpTestingController;
+  let store: InstanceType<typeof JobsStore>;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+
+    httpTesting = TestBed.inject(HttpTestingController);
+    store = TestBed.inject(JobsStore);
+  });
+
+  function loadWith(jobs: Job[]) {
+    store.loadJobs();
+    httpTesting.expectOne('/api/jobs').flush(jobs);
+  }
+
+  it('loadJobs populates state and clears the loading flag', () => {
+    store.loadJobs();
+    expect(store.loading()).toBe(true);
+
+    httpTesting.expectOne('/api/jobs').flush([RUNNING_JOB]);
+
+    expect(store.loading()).toBe(false);
+    expect(store.jobs()).toEqual([RUNNING_JOB]);
+  });
+
+  it('loadJobs swallows errors and stops loading', () => {
+    store.loadJobs();
+    httpTesting
+      .expectOne('/api/jobs')
+      .flush({ message: 'boom' }, { status: 500, statusText: 'Server Error' });
+
+    expect(store.loading()).toBe(false);
+  });
+
+  it('computes running/pending/failed views and hasActiveJobs', () => {
+    loadWith([
+      RUNNING_JOB,
+      { ...RUNNING_JOB, id: 'j2', status: 'pending' },
+      { ...RUNNING_JOB, id: 'j3', status: 'failed' },
+      { ...RUNNING_JOB, id: 'j4', status: 'done' },
+    ]);
+
+    expect(store.runningJobs().map((j) => j.id)).toEqual(['j1']);
+    expect(store.pendingJobs().map((j) => j.id)).toEqual(['j2']);
+    expect(store.failedJobs().map((j) => j.id)).toEqual(['j3']);
+    expect(store.hasActiveJobs()).toBe(true);
+  });
+
+  it('hasActiveJobs is false when all jobs are terminal', () => {
+    loadWith([{ ...RUNNING_JOB, status: 'done' }]);
+    expect(store.hasActiveJobs()).toBe(false);
+  });
+
+  it('retryJob posts the retry then reloads the list', () => {
+    store.retryJob('j1');
+
+    const retry = httpTesting.expectOne('/api/jobs/j1/retry');
+    expect(retry.request.method).toBe('POST');
+    retry.flush({});
+
+    httpTesting.expectOne('/api/jobs').flush([]);
+  });
+
+  it('cancelJob posts the cancel then reloads the list', () => {
+    store.cancelJob('j1');
+
+    const cancel = httpTesting.expectOne('/api/jobs/j1/cancel');
+    expect(cancel.request.method).toBe('POST');
+    cancel.flush({});
+
+    httpTesting.expectOne('/api/jobs').flush([]);
+  });
+
+  it('deleteJob deletes then reloads the list', () => {
+    store.deleteJob('j1');
+
+    const del = httpTesting.expectOne('/api/jobs/j1');
+    expect(del.request.method).toBe('DELETE');
+    del.flush({});
+
+    httpTesting.expectOne('/api/jobs').flush([]);
+  });
+});
