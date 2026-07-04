@@ -3,6 +3,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { chunks, docs, sources, embeddings } from "../db/schema.js";
 import type { Database } from "../db/database.js";
 import type { EmbeddingService } from "./embedding-service.js";
+import type { QueryGenService } from "./query-gen-service.js";
 import type { EmbeddingProvider } from "../embedding/index.js";
 import { cleanFtsQuery, lastTokenPrefix } from "../search/query-preprocessing.js";
 
@@ -66,16 +67,20 @@ function cosineSimilarity(a: number[], b: number[]): number {
 export class SearchService {
   private database: Database;
   private embeddingService: EmbeddingService;
+  private queryGenService?: QueryGenService;
 
   constructor({
     database,
     embeddingService,
+    queryGenService,
   }: {
     database: Database;
     embeddingService: EmbeddingService;
+    queryGenService?: QueryGenService;
   }) {
     this.database = database;
     this.embeddingService = embeddingService;
+    this.queryGenService = queryGenService;
   }
 
   private buildFtsTsQuery(searchQuery: string): SQL {
@@ -160,16 +165,83 @@ export class SearchService {
     limit = 5,
     sourceName?: string,
   ): Promise<SearchResult[]> {
+    if (this.queryGenService?.isEnabled()) {
+      const strategy = this.queryGenService.getStrategy();
+      const generated = await this.queryGenService.generateQueries(queryText);
+
+      if (strategy === "multi-query" && generated.length > 1) {
+        return this.multiQuerySearch(generated, limit, sourceName);
+      }
+      if (strategy === "hyde" && generated[0] && generated[0] !== queryText) {
+        return this.searchSingle(generated[0], limit, sourceName, queryText);
+      }
+      if (strategy === "rewrite" && generated[0]) {
+        return this.searchSingle(generated[0], limit, sourceName);
+      }
+    }
+
+    return this.searchSingle(queryText, limit, sourceName);
+  }
+
+  /**
+   * Runs the embed + hybrid search pipeline for a single query.
+   * `ftsText`, when given, is used for the FTS leg instead of `embedText`
+   * (used by HyDE, where the vector leg embeds a hypothetical passage but
+   * the FTS leg should still match the user's actual words).
+   */
+  private async searchSingle(
+    embedText: string,
+    limit: number,
+    sourceName?: string,
+    ftsText?: string,
+  ): Promise<SearchResult[]> {
     try {
       const provider: EmbeddingProvider = this.embeddingService.getProvider();
-      const vector = await provider.embed([queryText]);
+      const vector = await provider.embed([embedText]);
       if (vector[0]?.length) {
-        return this.hybridSearch(vector[0], queryText, limit, sourceName);
+        return this.hybridSearch(vector[0], ftsText ?? embedText, limit, sourceName);
       }
     } catch {
     }
 
-    return this.searchByText(queryText, limit, sourceName);
+    return this.searchByText(ftsText ?? embedText, limit, sourceName);
+  }
+
+  private async multiQuerySearch(
+    queries: string[],
+    limit: number,
+    sourceName?: string,
+  ): Promise<SearchResult[]> {
+    const resultLists = await Promise.all(
+      queries.map((q) => this.searchSingle(q, Math.max(limit, limit * 2), sourceName)),
+    );
+    const merged = this.rrfMergeMany(resultLists);
+    const deduped = this.deduplicateByContent(merged);
+    return deduped.slice(0, limit);
+  }
+
+  private rrfMergeMany(resultLists: SearchResult[][]): SearchResult[] {
+    const scores = new Map<string, { result: SearchResult; score: number }>();
+
+    for (const list of resultLists) {
+      for (let i = 0; i < list.length; i++) {
+        const r = list[i];
+        const rrf = 1 / (RRF_K + i + 1);
+        const existing = scores.get(r.chunkId);
+        if (existing) {
+          existing.score += rrf;
+        } else {
+          scores.set(r.chunkId, { result: r, score: rrf });
+        }
+      }
+    }
+
+    const entries = Array.from(scores.values());
+    for (const entry of entries) {
+      entry.result.score = entry.score;
+    }
+    entries.sort((a, b) => b.result.score - a.result.score);
+    return entries.map((e) => e.result);
   }
 
   private async hybridSearch(

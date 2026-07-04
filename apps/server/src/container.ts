@@ -7,6 +7,7 @@ import { SourceService } from "./services/source-service.js";
 import { JobService } from "./services/job-service.js";
 import { ChunkService } from "./services/chunk-service.js";
 import { EmbeddingService } from "./services/embedding-service.js";
+import { QueryGenService } from "./services/query-gen-service.js";
 import { SearchService } from "./services/search-service.js";
 import { StatsService } from "./services/stats-service.js";
 import { ImportService } from "./services/import-service.js";
@@ -45,6 +46,7 @@ export function buildContainer() {
     jobService: asClass(JobService).singleton(),
     chunkService: asClass(ChunkService).singleton(),
     embeddingService: asClass(EmbeddingService).singleton(),
+    queryGenService: asClass(QueryGenService).singleton(),
   });
 
   container.register({

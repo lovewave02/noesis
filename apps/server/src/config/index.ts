@@ -21,6 +21,18 @@ const envSchema = z.object({
 
   OLLAMA_URL: z.string().default("http://localhost:11434"),
 
+  QUERY_GEN_PROVIDER: z.enum(["none", "ollama", "claude"]).default("none"),
+
+  QUERY_GEN_STRATEGY: z
+    .enum(["rewrite", "multi-query", "hyde"])
+    .default("rewrite"),
+
+  QUERY_GEN_MODEL: z.string().default(""),
+
+  QUERY_GEN_TIMEOUT_MS: z.coerce.number().default(2000),
+
+  ANTHROPIC_API_KEY: z.string().default(""),
+
   GITHUB_TOKEN: z.string().default(""),
 
   AZURE_DEVOPS_TOKEN: z.string().default(""),
