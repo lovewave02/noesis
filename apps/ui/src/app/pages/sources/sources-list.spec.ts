@@ -82,7 +82,7 @@ describe('SourcesList', () => {
     req.flush({ ...SOURCE, enabled: false });
   });
 
-  it('importNow triggers import and navigates to /jobs', () => {
+  it('importNow triggers import and navigates to the job detail page', () => {
     const fixture = createComponent();
     const component = fixture.componentInstance;
     const router = TestBed.inject(Router);
@@ -94,7 +94,7 @@ describe('SourcesList', () => {
     expect(req.request.method).toBe('POST');
     req.flush({ jobId: 'j1', status: 'accepted' });
 
-    expect(navigateSpy).toHaveBeenCalledWith(['/jobs']);
+    expect(navigateSpy).toHaveBeenCalledWith(['/jobs', 'j1']);
   });
 
   it('confirmDelete shows a confirmation before deleting', () => {

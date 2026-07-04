@@ -13,4 +13,11 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - '@gravionlabs/*'
 
-onlyBuiltDependencies: '{"@parcel/watcher","lmdb","msgpackr-extract","core-js","esbuild","protobufjs","sharp"}'
+onlyBuiltDependencies:
+  - '@parcel/watcher'
+  - lmdb
+  - msgpackr-extract
+  - core-js
+  - esbuild
+  - protobufjs
+  - sharp

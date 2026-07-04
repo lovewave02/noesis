@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { chunks, docs, sources, embeddings } from "../db/schema.js";
 import type { Database } from "../db/database.js";
+import type { Config } from "../config/index.js";
 import type { EmbeddingService } from "./embedding-service.js";
+import type { QueryGenService } from "./query-gen-service.js";
+import type { RerankService } from "./rerank-service.js";
 import type { EmbeddingProvider } from "../embedding/index.js";
+import { cleanFtsQuery, lastTokenPrefix } from "../search/query-preprocessing.js";
 
 export interface SearchResult {
   sourceName: string;
@@ -47,7 +51,7 @@ function mapRow(r: SearchResultRow): SearchResult {
 
 const RRF_K = 60;
 const MMR_LAMBDA = 0.7;
-const HYBRID_FETCH_MULTIPLIER = 2;
+const DEFAULT_HYBRID_FETCH_MULTIPLIER = 4;
 
 function cosineSimilarity(a: number[], b: number[]): number {
   let dot = 0;
@@ -65,16 +69,38 @@ function cosineSimilarity(a: number[], b: number[]): number {
 export class SearchService {
   private database: Database;
   private embeddingService: EmbeddingService;
+  private queryGenService?: QueryGenService;
+  private rerankService?: RerankService;
+  private hybridFetchMultiplier: number;
 
   constructor({
     database,
     embeddingService,
+    queryGenService,
+    rerankService,
+    config,
   }: {
     database: Database;
     embeddingService: EmbeddingService;
+    queryGenService?: QueryGenService;
+    rerankService?: RerankService;
+    config?: Config;
   }) {
     this.database = database;
     this.embeddingService = embeddingService;
+    this.queryGenService = queryGenService;
+    this.rerankService = rerankService;
+    this.hybridFetchMultiplier =
+      config?.HYBRID_FETCH_MULTIPLIER ?? DEFAULT_HYBRID_FETCH_MULTIPLIER;
+  }
+
+  private buildFtsTsQuery(searchQuery: string): SQL {
+    const cleaned = cleanFtsQuery(searchQuery);
+    const prefix = lastTokenPrefix(cleaned);
+    if (prefix) {
+      return sql`(websearch_to_tsquery('english', ${cleaned}) || to_tsquery('english', ${prefix}))`;
+    }
+    return sql`websearch_to_tsquery('english', ${cleaned})`;
   }
 
   async searchByText(
@@ -82,6 +108,7 @@ export class SearchService {
     limit = 10,
     sourceName?: string,
   ): Promise<SearchResult[]> {
+    const tsQuery = this.buildFtsTsQuery(searchQuery);
     const result = await this.database.db.execute<SearchResultRow>(sql`
       SELECT
         c.id          AS chunk_id,
@@ -90,12 +117,11 @@ export class SearchService {
         d.url         AS doc_url,
         d.title       AS doc_title,
         s.name        AS source_name,
-        ts_rank(to_tsvector('english', c.content),
-                plainto_tsquery('english', ${searchQuery})) AS score
+        ts_rank(to_tsvector('english', c.content), ${tsQuery}) AS score
       FROM ${chunks} c
       JOIN ${docs} d ON d.id = c.doc_id
       JOIN ${sources} s ON s.id = c.source_id
-      WHERE to_tsvector('english', c.content) @@ plainto_tsquery('english', ${searchQuery})
+      WHERE to_tsvector('english', c.content) @@ ${tsQuery}
       ${sourceName ? sql`AND s.name = ${sourceName}` : sql``}
       ORDER BY score DESC
       LIMIT ${limit}
@@ -150,16 +176,83 @@ export class SearchService {
     limit = 5,
     sourceName?: string,
   ): Promise<SearchResult[]> {
+    if (this.queryGenService?.isEnabled()) {
+      const strategy = this.queryGenService.getStrategy();
+      const generated = await this.queryGenService.generateQueries(queryText);
+
+      if (strategy === "multi-query" && generated.length > 1) {
+        return this.multiQuerySearch(generated, limit, sourceName);
+      }
+      if (strategy === "hyde" && generated[0] && generated[0] !== queryText) {
+        return this.searchSingle(generated[0], limit, sourceName, queryText);
+      }
+      if (strategy === "rewrite" && generated[0]) {
+        return this.searchSingle(generated[0], limit, sourceName);
+      }
+    }
+
+    return this.searchSingle(queryText, limit, sourceName);
+  }
+
+  /**
+   * Runs the embed + hybrid search pipeline for a single query.
+   * `ftsText`, when given, is used for the FTS leg instead of `embedText`
+   * (used by HyDE, where the vector leg embeds a hypothetical passage but
+   * the FTS leg should still match the user's actual words).
+   */
+  private async searchSingle(
+    embedText: string,
+    limit: number,
+    sourceName?: string,
+    ftsText?: string,
+  ): Promise<SearchResult[]> {
     try {
       const provider: EmbeddingProvider = this.embeddingService.getProvider();
-      const vector = await provider.embed([queryText]);
+      const vector = await provider.embed([embedText]);
       if (vector[0]?.length) {
-        return this.hybridSearch(vector[0], queryText, limit, sourceName);
+        return this.hybridSearch(vector[0], ftsText ?? embedText, limit, sourceName);
       }
     } catch {
     }
 
-    return this.searchByText(queryText, limit, sourceName);
+    return this.searchByText(ftsText ?? embedText, limit, sourceName);
+  }
+
+  private async multiQuerySearch(
+    queries: string[],
+    limit: number,
+    sourceName?: string,
+  ): Promise<SearchResult[]> {
+    const resultLists = await Promise.all(
+      queries.map((q) => this.searchSingle(q, Math.max(limit, limit * 2), sourceName)),
+    );
+    const merged = this.rrfMergeMany(resultLists);
+    const deduped = this.deduplicateByContent(merged);
+    return deduped.slice(0, limit);
+  }
+
+  private rrfMergeMany(resultLists: SearchResult[][]): SearchResult[] {
+    const scores = new Map<string, { result: SearchResult; score: number }>();
+
+    for (const list of resultLists) {
+      for (let i = 0; i < list.length; i++) {
+        const r = list[i];
+        const rrf = 1 / (RRF_K + i + 1);
+        const existing = scores.get(r.chunkId);
+        if (existing) {
+          existing.score += rrf;
+        } else {
+          scores.set(r.chunkId, { result: r, score: rrf });
+        }
+      }
+    }
+
+    const entries = Array.from(scores.values());
+    for (const entry of entries) {
+      entry.result.score = entry.score;
+    }
+    entries.sort((a, b) => b.result.score - a.result.score);
+    return entries.map((e) => e.result);
   }
 
   private async hybridSearch(
@@ -168,7 +261,7 @@ export class SearchService {
     limit: number,
     sourceName?: string,
   ): Promise<SearchResult[]> {
-    const fetchLimit = Math.max(limit, Math.ceil(limit * HYBRID_FETCH_MULTIPLIER));
+    const fetchLimit = Math.max(limit, Math.ceil(limit * this.hybridFetchMultiplier));
 
     const [vectorResults, textResults] = await Promise.all([
       this.searchByVectorInternal(queryVector, fetchLimit, sourceName),
@@ -183,8 +276,14 @@ export class SearchService {
     );
 
     const deduped = this.deduplicateByContent(merged);
-    const candidates = deduped.slice(0, limit * 2);
-    return this.mmrDiversity(candidates, limit, vectorMap);
+
+    let candidates = deduped;
+    if (this.rerankService?.isEnabled()) {
+      const pool = deduped.slice(0, this.rerankService.getTopN());
+      candidates = await this.rerankService.rerank(queryText, pool);
+    }
+
+    return this.mmrDiversity(candidates.slice(0, limit * 2), limit, vectorMap);
   }
 
   private rrfMerge(

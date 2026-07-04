@@ -72,3 +72,5 @@ Thumbs.db
 # APM dependencies
 apm_modules/
 test-results/
+
+.env
