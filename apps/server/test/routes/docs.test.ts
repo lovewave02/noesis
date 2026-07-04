@@ -28,14 +28,10 @@ const DOCS_FIXTURE = [
 const CHUNKS_FIXTURE = [
   {
     id: "880e8400-e29b-41d4-a716-446655440004",
-    docId: "770e8400-e29b-41d4-a716-446655440002",
-    sourceId: "660e8400-e29b-41d4-a716-446655440001",
     content: "Chunk content",
     heading: "Intro",
     headingPath: ["Intro"],
     chunkIndex: 0,
-    tokenCount: 10,
-    createdAt: new Date().toISOString(),
   },
 ];
 
@@ -60,7 +56,6 @@ describe("Doc routes", () => {
 
   describe("GET /api/sources/:id/docs", () => {
     it("returns 200 with docs list for a valid source", async () => {
-      mockGetSource.mockResolvedValue(SOURCE_FIXTURE);
       mockListDocsBySourceId.mockResolvedValue(DOCS_FIXTURE);
 
       const app = await buildApp();
@@ -77,6 +72,7 @@ describe("Doc routes", () => {
     });
 
     it("returns 404 for an unknown source", async () => {
+      mockListDocsBySourceId.mockResolvedValue([]);
       mockGetSource.mockResolvedValue(null);
 
       const app = await buildApp();
@@ -100,7 +96,7 @@ describe("Doc routes", () => {
   });
 
   describe("GET /api/docs/:id/chunks", () => {
-    it("returns 200 with chunks list for a valid doc", async () => {
+    it("returns 200 with paginated chunks for a valid doc", async () => {
       mockGetChunksByDocId.mockResolvedValue(CHUNKS_FIXTURE);
 
       const app = await buildApp();
@@ -111,12 +107,29 @@ describe("Doc routes", () => {
 
       expect(res.statusCode).toBe(200);
       const body = JSON.parse(res.body);
-      expect(body).toHaveLength(1);
-      expect(body[0].heading).toBe("Intro");
-      expect(body[0].chunkIndex).toBe(0);
+      expect(body.chunks).toHaveLength(1);
+      expect(body.chunks[0].heading).toBe("Intro");
+      expect(body.chunks[0].chunkIndex).toBe(0);
+      expect(body.hasMore).toBe(false);
+      expect(body.offset).toBe(0);
+      expect(body.limit).toBe(50);
     });
 
-    it("returns 404 for unknown doc", async () => {
+    it("respects offset and limit query params", async () => {
+      mockGetChunksByDocId.mockResolvedValue([]);
+
+      const app = await buildApp();
+      await app.inject({
+        method: "GET",
+        url: "/api/docs/770e8400-e29b-41d4-a716-446655440002/chunks?offset=10&limit=20",
+      });
+
+      expect(mockGetChunksByDocId).toHaveBeenCalledWith(
+        "770e8400-e29b-41d4-a716-446655440002", 10, 20,
+      );
+    });
+
+    it("returns 404 for unknown doc (offset=0 and no chunks)", async () => {
       mockGetChunksByDocId.mockResolvedValue([]);
 
       const app = await buildApp();

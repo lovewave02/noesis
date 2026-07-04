@@ -124,14 +124,23 @@ CREATE INDEX IF NOT EXISTS ix_job_logs_created_at ON job_logs (created_at);
 
 const CREATE_HNSW_INDEX = `
 DO $$
+DECLARE v_dim int;
 BEGIN
-  CREATE INDEX IF NOT EXISTS ix_embeddings_vector_hnsw
-  ON embeddings
-  USING hnsw (vector vector_cosine_ops)
-  WITH (m = 16, ef_construction = 64);
+  SELECT MAX(dimensions) INTO v_dim FROM embeddings;
+  IF v_dim IS NOT NULL THEN
+    EXECUTE format(
+      'ALTER TABLE embeddings ALTER COLUMN vector TYPE vector(%s) USING vector::vector(%s)',
+      v_dim, v_dim);
+    EXECUTE
+      'CREATE INDEX IF NOT EXISTS ix_embeddings_vector_hnsw
+       ON embeddings USING hnsw (vector vector_cosine_ops)
+       WITH (m = 16, ef_construction = 64)';
+  ELSE
+    RAISE NOTICE 'No embeddings yet — HNSW index deferred until next migration run';
+  END IF;
 EXCEPTION
   WHEN OTHERS THEN
-    RAISE NOTICE 'Skipping HNSW index — %', SQLERRM;
+    RAISE NOTICE 'HNSW index skipped: %', SQLERRM;
 END $$;
 `;
 
@@ -139,6 +148,14 @@ const CREATE_FTS_INDEX = `
 CREATE INDEX IF NOT EXISTS ix_chunks_content_fts
 ON chunks
 USING gin(to_tsvector('english', content));
+`;
+
+const DROP_DOCS_CONTENT_MD = `
+ALTER TABLE docs DROP COLUMN IF EXISTS content_md;
+`;
+
+const ADD_BULLMQ_JOB_ID = `
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS bullmq_job_id text;
 `;
 
 export async function runMigrations(pool: pg.Pool): Promise<void> {
@@ -185,6 +202,12 @@ export async function runMigrations(pool: pg.Pool): Promise<void> {
 
   await pool.query(CREATE_FTS_INDEX);
   console.log("  ✓ ix_chunks_content_fts (GIN index on content)");
+
+  await pool.query(DROP_DOCS_CONTENT_MD);
+  console.log("  ✓ docs.content_md (column dropped)");
+
+  await pool.query(ADD_BULLMQ_JOB_ID);
+  console.log("  ✓ jobs.bullmq_job_id (column added)");
 
   console.log("\nAll migrations complete.");
 }

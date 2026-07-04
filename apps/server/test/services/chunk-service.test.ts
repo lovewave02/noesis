@@ -15,6 +15,7 @@ const mockDb: any = {
   where: vi.fn(),
   orderBy: vi.fn(),
   limit: vi.fn(),
+  offset: vi.fn(),
   innerJoin: vi.fn(),
   insert: vi.fn(),
   values: vi.fn(),
@@ -31,14 +32,13 @@ function resetMockDb() {
   mockDb._returningResult = [];
 
   // Chain methods — all return mockDb so the fluent chain stays intact
-  for (const m of ["select", "from", "where", "orderBy", "innerJoin", "insert", "values", "onConflictDoUpdate", "delete"]) {
+  for (const m of ["select", "from", "where", "orderBy", "innerJoin", "insert", "values", "onConflictDoUpdate", "delete", "limit", "offset"]) {
     mockDb[m].mockReset();
     mockDb[m].mockReturnValue(mockDb);
   }
 
-  // Terminal methods
-  mockDb.limit.mockReset();
-  mockDb.limit.mockImplementation(() => Promise.resolve(mockDb._selectResult));
+  // Terminal methods — resolve with configured results
+  mockDb.offset.mockImplementation(() => Promise.resolve(mockDb._selectResult));
 
   mockDb.returning.mockReset();
   mockDb.returning.mockImplementation(() => Promise.resolve(mockDb._returningResult));
@@ -162,25 +162,25 @@ describe("ChunkService", () => {
       expect(mockDb.values).toHaveBeenCalled();
     });
 
-    it("includes contentMd in doc values when docContentMd is provided", async () => {
+    it("includes contentHash in doc values when docContentHash is provided", async () => {
       mockDb._returningResult = [{ id: "doc-1" }];
 
       await service.saveChunks(
-        [{ ...baseChunk, docContentMd: "# Doc Title\n\nhello" }],
+        [{ ...baseChunk, docContentHash: "abc123" }],
         "source-1",
       );
 
       // The first values() call is for the doc upsert
       const firstValuesArg = mockDb.values.mock.calls[0][0] as Record<string, unknown>;
-      expect(firstValuesArg).toHaveProperty("contentMd", "# Doc Title\n\nhello");
+      expect(firstValuesArg).toHaveProperty("contentHash", "abc123");
     });
 
     it("counts each distinct docUrl once across multiple chunks", async () => {
       mockDb._returningResult = [{ id: "doc-1" }];
 
       const twoChunks: CrawlChunkData[] = [
-        { ...baseChunk, chunkIndex: 0, content: "first chunk" },
-        { ...baseChunk, chunkIndex: 1, content: "second chunk" },
+        { ...baseChunk, chunkIndex: 0, content: "first chunk content" },
+        { ...baseChunk, chunkIndex: 1, content: "second chunk content" },
       ];
 
       const result = await service.saveChunks(twoChunks, "source-1");

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chunkMarkdown } from "./chunk-utils.js";
 import type { CrawlChunkData } from "../services/chunk-service.js";
 import { ChunkService } from "../services/chunk-service.js";
@@ -40,10 +41,11 @@ export class NpmReadmeImporter implements Importer {
     const docTitle = `${info.name}${info.description ? `: ${info.description}` : ""}`;
 
     const { chunks: rawChunks, droppedCount } = chunkMarkdown(readme);
+    const docHash = createHash("md5").update(readme).digest("hex");
     const chunks: CrawlChunkData[] = rawChunks.map((c) => ({
       docUrl,
       docTitle,
-      docContentMd: readme,
+      docContentHash: docHash,
       ...c,
     }));
 

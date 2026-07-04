@@ -1,55 +1,57 @@
 import type { SourceService } from "../services/source-service.js";
 import type { JobService } from "../services/job-service.js";
-import type { ImporterRegistry } from "../importers/registry.js";
-import type { EmbeddingService } from "../services/embedding-service.js";
+import type { Queue } from "bullmq";
 import type { Config } from "../config/index.js";
 import { logger as _logger } from "../logger.js";
 import { jobEvents } from "./job-events.js";
+import type { ImportJobData } from "../queue/import-queue.js";
 
 export class JobRunner {
   private sourceService: SourceService;
   private jobService: JobService;
-  private importerRegistry: ImporterRegistry;
-  private embeddingService: EmbeddingService;
+  private importQueue: Queue<ImportJobData>;
   private config: Config;
   private log: ReturnType<typeof _logger.child>;
-  private abortControllers = new Map<string, AbortController>();
 
   constructor({
     sourceService,
     jobService,
-    importerRegistry,
-    embeddingService,
+    importQueue,
     config,
     logger,
   }: {
     sourceService: SourceService;
     jobService: JobService;
-    importerRegistry: ImporterRegistry;
-    embeddingService: EmbeddingService;
+    importQueue: Queue<ImportJobData>;
     config: Config;
     logger: typeof _logger;
   }) {
     this.sourceService = sourceService;
     this.jobService = jobService;
-    this.importerRegistry = importerRegistry;
-    this.embeddingService = embeddingService;
+    this.importQueue = importQueue;
     this.config = config;
     this.log = logger.child({ module: "job-runner" });
   }
 
   async cancelJob(jobId: string): Promise<void> {
-    const controller = this.abortControllers.get(jobId);
-    if (controller) {
-      // In-flight job: abort and let executeImport's catch block handle the DB
-      // write and SSE emit (it has access to the real sourceId).
-      controller.abort();
-      return;
-    }
-    // Fallback: job exists in DB but has no in-flight controller.
     const job = await this.jobService.getJob(jobId);
+    if (!job) return;
+
+    // If the job is still pending in the BullMQ queue, remove it before it
+    // gets picked up by a worker.
+    if (job.bullmqJobId) {
+      try {
+        const bullJob = await this.importQueue.getJob(job.bullmqJobId);
+        await bullJob?.remove();
+      } catch (err) {
+        this.log.warn({ jobId, err }, "Could not remove BullMQ job — it may have already started");
+      }
+    }
+
+    // Mark as cancelled in Postgres. The worker checks this flag at key
+    // checkpoints and will abort if it finds the job cancelled mid-flight.
     await this.jobService.cancelJob(jobId);
-    jobEvents.emit("job", { id: jobId, sourceId: job?.sourceId ?? null, status: "cancelled" });
+    jobEvents.emit("job", { id: jobId, sourceId: job.sourceId ?? null, status: "cancelled" });
   }
 
   async runImport(sourceId: string) {
@@ -59,115 +61,31 @@ export class JobRunner {
       return existing;
     }
 
-    return this.executeImport(sourceId);
-  }
-
-  private async executeImport(sourceId: string, retryCount = 0) {
     const source = await this.sourceService.getSource(sourceId);
     if (!source) throw new Error(`Source ${sourceId} not found`);
 
     const maxRetries = this.config.MAX_IMPORT_RETRIES;
-    const job = await this.jobService.createJob({ type: "import", sourceId, status: "pending", maxRetries });
-    const jobId = job.id;
-    const startedAt = Date.now();
 
-    this.log.info({ jobId, sourceId, importerType: source.importerType, retryCount }, "Import job started");
+    // Pre-create the Postgres job record so the UI sees it immediately as
+    // "pending" before the worker even picks it up.
+    const job = await this.jobService.createJob({
+      type: "import",
+      sourceId,
+      status: "pending",
+      maxRetries,
+    });
 
-    const abortController = new AbortController();
-    this.abortControllers.set(jobId, abortController);
+    // Enqueue to BullMQ — the worker process will execute the actual import.
+    const bullJob = await this.importQueue.add(
+      `import:${sourceId}`,
+      { sourceId, jobId: job.id },
+    );
 
-    try {
-      await this.jobService.updateJobStatus(jobId, "running");
-      jobEvents.emit("job", { id: jobId, sourceId, status: "running" });
+    // Persist the BullMQ job ID so cancelJob() can remove a pending job from
+    // the queue before it gets picked up.
+    await this.jobService.updateBullmqJobId(job.id, bullJob.id!);
 
-      const importer = this.importerRegistry.getImporter(source.importerType);
-      if (!importer) throw new Error(`Unknown importer type: ${source.importerType}`);
-
-      const onLog = (message: string, level = "info") => {
-        this.jobService.appendLog(jobId, message, level).then((entry) => {
-          if (entry) {
-            jobEvents.emit("job_log", {
-              id: entry.id,
-              jobId,
-              message,
-              level,
-              createdAt: entry.createdAt.toISOString(),
-            });
-          }
-        }).catch((err: unknown) => {
-          this.log.warn({ jobId, message, err }, "Failed to persist job log entry");
-        });
-      };
-
-      onLog(`Starting import with type: ${source.importerType}`);
-      const result = await importer.import(source, abortController.signal, onLog);
-
-      if (abortController.signal.aborted) {
-        throw new Error("Job cancelled during execution");
-      }
-
-      this.log.info(
-        { jobId, sourceId, chunkCount: result.chunkCount, chunksDropped: result.chunksDropped ?? [] },
-        "Import finished, starting embedding",
-      );
-
-      if (result.chunkCount > 0) {
-        await this.embeddingService.embedUnembeddedChunks(sourceId);
-        this.log.debug({ jobId, sourceId }, "Embedding pass complete");
-      }
-
-      const durationMs = Date.now() - startedAt;
-      const resultJson = result.chunksDropped?.length
-        ? JSON.stringify({ chunksDropped: result.chunksDropped })
-        : undefined;
-      await this.jobService.completeJob(jobId, durationMs, resultJson);
-      jobEvents.emit("job", { id: jobId, sourceId, status: "done", durationMs });
-      await this.sourceService.updateLastImported(sourceId);
-      this.log.info({ jobId, sourceId, durationMs }, "Import job completed successfully");
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      const durationMs = Date.now() - startedAt;
-
-      if (abortController.signal.aborted) {
-        await this.jobService.updateJobStatus(jobId, "cancelled", message);
-        jobEvents.emit("job", { id: jobId, sourceId, status: "cancelled", error: message });
-        this.log.info({ jobId, sourceId, durationMs }, "Import job cancelled");
-        this.abortControllers.delete(jobId);
-        const final = await this.jobService.getJob(jobId);
-        return final ?? { id: jobId, status: "cancelled" };
-      }
-
-      const newRetryCount = retryCount + 1;
-      this.log.error({ jobId, sourceId, err: message, retryCount: newRetryCount, maxRetries }, "Import job failed");
-
-      if (newRetryCount <= maxRetries) {
-        const backoffMs = Math.min(Math.pow(2, retryCount) * 10_000, 120_000);
-        this.log.info({ jobId, sourceId, backoffMs, retryAttempt: newRetryCount }, "Scheduling retry");
-
-        await this.jobService.failJob(jobId, message, durationMs, retryCount);
-        jobEvents.emit("job", { id: jobId, sourceId, status: "failed", error: message });
-
-        this.abortControllers.delete(jobId);
-
-        return new Promise((resolve) => {
-          setTimeout(async () => {
-            try {
-              const retryJob = await this.executeImport(sourceId, newRetryCount);
-              resolve(retryJob);
-            } catch {
-              const final = await this.jobService.getJob(jobId);
-              resolve(final ?? { id: jobId, status: "failed" });
-            }
-          }, backoffMs);
-        });
-      } else {
-        await this.jobService.failJob(jobId, message, durationMs, retryCount);
-        jobEvents.emit("job", { id: jobId, sourceId, status: "failed", error: message });
-      }
-    }
-
-    this.abortControllers.delete(jobId);
-    const final = await this.jobService.getJob(jobId);
-    return final ?? { id: jobId, status: "failed" };
+    this.log.info({ jobId: job.id, sourceId, bullmqJobId: bullJob.id }, "Import enqueued");
+    return job;
   }
 }

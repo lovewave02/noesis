@@ -15,7 +15,7 @@ import { SourceFormDialog } from './source-form-dialog';
 @Component({
   selector: 'app-source-detail',
   standalone: true,
-  imports: [AgGridAngular, Button, StatusBadgeRenderer, DateTimePipe, SourceFormDialog],
+  imports: [AgGridAngular, Button, DateTimePipe, SourceFormDialog],
   templateUrl: './source-detail.html',
 })
 export class SourceDetail implements OnInit {

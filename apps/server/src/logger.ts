@@ -4,10 +4,12 @@ import { config } from "./config/index.js";
 
 function buildTransport() {
   const sink = config.LOG_SINK;
-  if (sink === "seq") {
+  const seqUrl = config.SEQ_URL;
+
+  if (sink === "seq" || (seqUrl && seqUrl.length > 0)) {
     return {
       target: "pino-seq",
-      options: { serverUrl: config.SEQ_URL },
+      options: { serverUrl: seqUrl || "http://localhost:5341" },
     };
   }
   if (!sink) {

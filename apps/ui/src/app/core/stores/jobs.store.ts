@@ -38,6 +38,7 @@ export const JobsStore = signalStore(
     const logReceived = new Subject<JobLogEntry>();
     let eventSource: EventSource | null = null;
     let tickInterval: ReturnType<typeof setInterval> | null = null;
+    let pollInterval: ReturnType<typeof setInterval> | null = null;
 
     const loadJobs = rxMethod<void>(
       pipe(
@@ -65,6 +66,31 @@ export const JobsStore = signalStore(
       if (tickInterval) {
         clearInterval(tickInterval);
         tickInterval = null;
+      }
+    }
+
+    /**
+     * Polls every 20s to refresh the job list when there are active
+     * (pending/running) jobs. Provides a fallback in case SSE events
+     * are dropped or the worker emits no progress event.
+     */
+    function startPolling(): void {
+      if (pollInterval) return;
+      pollInterval = setInterval(() => {
+        const store = _store;
+        if (store.hasActiveJobs()) {
+          api.listJobs().subscribe({
+            next: (jobs) => patchState(store, { jobs }),
+            // swallow errors — next tick will retry
+          });
+        }
+      }, 20_000);
+    }
+
+    function stopPolling(): void {
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
       }
     }
 
@@ -105,6 +131,7 @@ export const JobsStore = signalStore(
         eventSource.addEventListener('error', () => {
           // EventSource reconnects automatically
         });
+        startPolling();
       },
       disconnectSse: disconnectSseImpl,
       logEvents: () => logReceived.asObservable(),
@@ -113,6 +140,7 @@ export const JobsStore = signalStore(
     function disconnectSseImpl() {
       eventSource?.close();
       eventSource = null;
+      stopPolling();
     }
   }),
 );

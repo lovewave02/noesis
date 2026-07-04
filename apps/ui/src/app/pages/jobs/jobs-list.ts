@@ -2,10 +2,9 @@ import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { ConfirmationService, MessageService } from 'primeng/api';
 import { Button } from 'primeng/button';
 import { Toolbar } from 'primeng/toolbar';
-import { Tooltip } from 'primeng/tooltip';
 import { AgGridAngular } from 'ag-grid-angular';
 import type { ColDef } from 'ag-grid-community';
-import type { Job, JobStatus } from '../../core/models/job.model';
+import type { Job } from '../../core/models/job.model';
 import { JobsStore } from '../../core/stores/jobs.store';
 import { SourcesStore } from '../../core/stores/sources.store';
 import { cetDateTimeFormatter } from '@gravionlabs/helix-ag-grid';
@@ -47,10 +46,6 @@ function durationFormatter(params: { value: number | null | undefined }): string
     AgGridAngular,
     Button,
     Toolbar,
-    Tooltip,
-    StatusBadgeRenderer,
-    JobActionsRenderer,
-    JobSourceLinkRenderer,
   ],
   host: { class: 'block' },
   templateUrl: './jobs-list.html',
@@ -65,15 +60,20 @@ export class JobsList implements OnDestroy {
 
   protected readonly filteredJobs = computed(() => {
     const filter = this.statusFilter();
-    const tick = this.store.tick();
     const jobs = this.store.jobs();
-    const withLiveDuration = jobs.map((j) => {
+    const tick = this.store.tick();
+
+    const filtered = filter === 'all' ? jobs : jobs.filter((job) => job.status === filter);
+
+    const hasRunning = filtered.some((j) => j.status === 'running' && j.startedAt);
+    if (!hasRunning) return filtered;
+
+    return filtered.map((j) => {
       if (j.status === 'running' && j.startedAt) {
         return { ...j, durationMs: tick - new Date(j.startedAt).getTime() };
       }
       return j;
     });
-    return filter === 'all' ? withLiveDuration : withLiveDuration.filter((job) => job.status === filter);
   });
 
   protected readonly defaultColDef = defaultColDef;

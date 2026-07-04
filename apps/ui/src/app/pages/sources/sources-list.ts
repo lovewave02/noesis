@@ -28,10 +28,6 @@ import { SourceFormDialog } from './source-form-dialog';
     IconField,
     InputIcon,
     InputText,
-    ImporterTypeRenderer,
-    SourceLinkRenderer,
-    ToggleSwitchRenderer,
-    SourceActionsRenderer,
     SourceFormDialog,
   ],
   host: { class: 'block' },
@@ -116,9 +112,9 @@ export class SourcesList {
 
   protected importNow(source: Source): void {
     this.api.triggerImport(source.id).subscribe({
-      next: () => {
+      next: (job) => {
         this.messageService.add({ severity: 'success', summary: 'Import started' });
-        this.router.navigate(['/jobs']);
+        void this.router.navigate(['/jobs', job.jobId]);
       },
       error: (err: Error) => {
         this.messageService.add({ severity: 'error', summary: 'Import failed', detail: err.message });

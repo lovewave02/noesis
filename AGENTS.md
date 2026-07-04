@@ -1,6 +1,6 @@
 # AGENTS.md — Noesis Agent Architecture
 
-Single TypeScript runtime: Fastify server with embedded Playwright crawler and in-process embedding.
+Two TypeScript processes: a Fastify API server and a BullMQ worker that runs imports (including Playwright) off the server event loop.
 
 ---
 
@@ -9,12 +9,19 @@ Single TypeScript runtime: Fastify server with embedded Playwright crawler and i
 ```mermaid
 graph TD
     Client(["MCP Client / IDE"])
-    Server["TypeScript Server\n(Fastify + MCP + REST API)\nPlaywright Crawler (embedded)\nEmbedding (local/ollama/openai)"]
+    Server["API Server process\n(Fastify + MCP + REST API)\nBullMQ Queue producer\nSSE fan-out via QueueEvents"]
+    Worker["Worker process\n(BullMQ Worker)\nPlaywright Crawler\nEmbedding (local/ollama/openai)"]
     DB[("Postgres + pgvector")]
+    Redis[("Redis\n(BullMQ queue)")]
 
     Client -- "MCP tools" --> Server
     Client -- "REST API" --> Server
+    Server -- "enqueue job" --> Redis
+    Redis -- "dequeue job" --> Worker
+    Worker -- "progress events" --> Redis
+    Redis -- "QueueEvents" --> Server
     Server -- "read/write" --> DB
+    Worker -- "read/write" --> DB
 ```
 
 ## Quick Start
@@ -23,10 +30,12 @@ graph TD
 docker compose -f infra/docker-compose.yml up -d
 ```
 
-Or without Docker for Postgres:
+Or without Docker for Postgres/Redis:
 
 ```bash
-pnpm install && pnpm dev
+pnpm install && pnpm dev        # API server (port 5000)
+# in a second terminal:
+pnpm --filter @noesis/server worker
 ```
 
 See [`infra/README.md`](infra/README.md) for port reference.
@@ -35,21 +44,31 @@ See [`infra/README.md`](infra/README.md) for port reference.
 
 ## Components
 
-### TypeScript Server (`apps/server/src/`)
+### API Server (`apps/server/src/index.ts`)
 
-**Role:** MCP server, REST API, import pipeline, Playwright crawler, embedding.
+**Role:** MCP server, REST API, BullMQ queue producer, SSE.
 
 | Module | Responsibility |
 |---|---|
 | `apps/server/src/routes/` | REST API — sources, jobs, health, internal callbacks |
 | `apps/server/src/mcp/` | MCP tools: `search_docs`, `get_chunk`, `list_sources` |
-| `apps/server/src/importers/` | 10 importer types (llmstxt, npm-readme, openapi, github, azuredevops, ...) |
-| `apps/server/src/pipeline/` | Job runner + scheduler |
-| `apps/server/src/crawler/` | Playwright-based web crawler (embedded) |
-| `apps/server/src/embedding/` | Embedding providers (local ONNX, Ollama, OpenAI) |
+| `apps/server/src/pipeline/job-runner.ts` | Enqueues jobs to BullMQ; handles cancel |
+| `apps/server/src/pipeline/job-events.ts` | SSE emitter + BullMQ QueueEvents bridge |
+| `apps/server/src/pipeline/scheduler.ts` | node-cron + Postgres advisory lock leader election |
+| `apps/server/src/queue/` | BullMQ queue definition + Redis connection options |
 | `apps/server/src/search/` | Text + vector search orchestrator |
 
-The Playwright crawler runs **in-process** — no separate service, no HTTP endpoint for crawling.
+### Worker (`apps/server/src/worker.ts`)
+
+**Role:** Runs import jobs off the server event loop. Started as a separate process.
+
+| Module | Responsibility |
+|---|---|
+| `apps/server/src/importers/` | 10 importer types (llmstxt, npm-readme, openapi, github, azuredevops, ...) |
+| `apps/server/src/crawler/` | Playwright-based web crawler (runs inside worker) |
+| `apps/server/src/embedding/` | Embedding providers (local ONNX, Ollama, OpenAI) |
+
+Concurrency is controlled by `WORKER_CONCURRENCY` (default: 2). Each Chromium crawl job spawns a browser instance, so keep this low to avoid OOM.
 
 ---
 
@@ -58,10 +77,14 @@ The Playwright crawler runs **in-process** — no separate service, no HTTP endp
 ```
 1. Register source  →  POST /api/sources
 2. Trigger import   →  POST /api/sources/{id}/import
-3. runImport()      →  selects importer by type
-4. Fetches + chunks + stores in Postgres
-5. embedUnembeddedChunks() → local/ollama/openai → pgvector
-6. Job marked done, source.LastImportedAt updated
+3. JobRunner.runImport()  →  creates Postgres job record (pending)
+                          →  enqueues to BullMQ (Redis)
+4. Worker picks up job   →  selects importer by type
+5. Fetches + chunks + stores in Postgres
+6. embedUnembeddedChunks() → local/ollama/openai → pgvector
+7. Worker emits progress via job.updateProgress()
+8. QueueEvents in server → jobEvents → SSE to UI
+9. Job marked done, source.lastImportedAt updated
 ```
 
 ---
@@ -83,12 +106,12 @@ All tools are **read-only** and **idempotent**.
 | Variable | Default | Description |
 |---|---|---|
 | `DATABASE_URL` | `postgres://noesis:noesis_dev@localhost:5442/noesis` | Postgres connection string |
+| `REDIS_URL` | `redis://localhost:6379` | Redis connection string (BullMQ) |
+| `WORKER_CONCURRENCY` | `2` | Max concurrent import jobs in the worker |
 | `EMBEDDING_PROVIDER` | `local` | `local`, `ollama`, or `openai` |
 | `EMBEDDING_MODEL` | `Xenova/bge-base-en-v1.5` | Embedding model name |
 | `OPENAI_API_KEY` | — | Required when provider is `openai` |
 | `OLLAMA_URL` | `http://localhost:11434` | Required when provider is `ollama` |
-
-> `CRAWLER_URL` does not exist — the crawler is embedded in the server process.
 
 ---
 
