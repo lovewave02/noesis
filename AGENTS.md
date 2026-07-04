@@ -30,13 +30,16 @@ graph TD
 docker compose -f infra/docker-compose.yml up -d
 ```
 
-Or without Docker for Postgres/Redis:
+Or run the app processes locally against Dockerized Postgres/Redis:
 
 ```bash
-pnpm install && pnpm dev        # API server (port 5000)
-# in a second terminal:
-pnpm --filter @noesis/server worker
+docker compose -f infra/docker-compose.yml up -d postgres redis
+pnpm install && pnpm dev:all    # API server (port 5000) + BullMQ worker + UI
 ```
+
+Without the worker process, import jobs sit in `pending` forever. Individual
+processes: `pnpm dev` (server), `pnpm dev:worker` (worker), `pnpm dev:ui` (UI).
+A deployment needs server + worker + Redis + Postgres.
 
 See [`infra/README.md`](infra/README.md) for port reference.
 

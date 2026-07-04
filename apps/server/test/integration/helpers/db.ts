@@ -1,5 +1,5 @@
+import { sql } from "drizzle-orm";
 import { Database } from "../../../src/db/database.js";
-import { runMigrations } from "../../../src/db/migrations.js";
 import type { Config } from "../../../src/config/index.js";
 
 const DATABASE_URL =
@@ -9,13 +9,13 @@ export async function setupTestDb(): Promise<Database> {
   const database = new Database({
     config: { DATABASE_URL } as Config,
   });
-  await runMigrations(database.pool);
+  await database.migrate();
   return database;
 }
 
 export async function truncateAll(database: Database): Promise<void> {
-  await database.query(
-    "TRUNCATE sources, docs, chunks, embeddings, jobs RESTART IDENTITY CASCADE",
+  await database.db.execute(
+    sql`TRUNCATE sources, docs, chunks, embeddings, jobs, job_logs RESTART IDENTITY CASCADE`,
   );
 }
 

@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { QueueEvents } from "bullmq";
-import { IMPORT_QUEUE_NAME, type ImportJobProgress } from "../queue/import-queue.js";
+import { IMPORT_QUEUE_NAME, type ImportJobData, type ImportJobProgress } from "../queue/import-queue.js";
 import { createRedisConnection } from "../queue/connection.js";
 
 export interface JobStatusEvent {
@@ -21,6 +21,34 @@ export interface JobLogEvent {
 }
 
 /**
+ * Minimal shape of the Postgres jobs row the bridge needs to re-emit
+ * authoritative terminal state.
+ */
+export interface JobRowLike {
+  id: string;
+  sourceId: string | null;
+  status: string;
+  durationMs?: number | null;
+  error?: string | null;
+  startedAt?: Date | string | null;
+}
+
+export interface JobEventsBridgeDeps {
+  /**
+   * Resolve a BullMQ job id to its data payload (Postgres jobId + sourceId).
+   * Defaults to looking the job up on the import queue.
+   */
+  getJobData?: (bullmqJobId: string) => Promise<ImportJobData | null>;
+  /**
+   * Read the authoritative Postgres job row. Wire this to
+   * jobService.getJob() from the server process so terminal events carry
+   * the persisted status/duration/error rather than a possibly-dropped
+   * progress frame.
+   */
+  getJobRow?: (jobId: string) => Promise<JobRowLike | null>;
+}
+
+/**
  * Singleton in-process event emitter for job status changes and log entries.
  *
  * In a multi-process deployment (Fastify server + BullMQ worker), events
@@ -35,15 +63,37 @@ jobEvents.setMaxListeners(100);
 
 let queueEvents: QueueEvents | null = null;
 
+const TERMINAL_STATUSES = new Set(["done", "failed", "cancelled"]);
+
+function toIsoString(value: Date | string | null | undefined): string | undefined {
+  if (!value) return undefined;
+  return value instanceof Date ? value.toISOString() : value;
+}
+
 /**
- * Start listening to BullMQ progress events and forwarding them onto the
- * local jobEvents emitter for SSE fan-out.
+ * Start listening to BullMQ events and forwarding them onto the local
+ * jobEvents emitter for SSE fan-out.
  *
- * Must be called once from the server process (index.ts). The worker process
- * emits structured ImportJobProgress objects via job.updateProgress().
+ * Two channels feed this bridge:
+ *  - `progress` frames emitted by the worker via job.updateProgress()
+ *    (intermediate running/log updates — droppable).
+ *  - authoritative `completed`/`failed` lifecycle events from BullMQ.
+ *    These re-emit terminal state read from the Postgres row, so a dropped
+ *    progress frame can no longer leave the UI stuck on "running".
+ *
+ * Must be called once from the server process (index.ts).
  */
-export function startJobEventsBridge(): void {
+export function startJobEventsBridge(deps: JobEventsBridgeDeps = {}): void {
   if (queueEvents) return; // idempotent
+
+  const getJobData =
+    deps.getJobData ??
+    (async (bullmqJobId: string) => {
+      const { importQueue } = await import("../queue/import-queue.js");
+      const job = await importQueue.getJob(bullmqJobId);
+      return job?.data ?? null;
+    });
+  const getJobRow = deps.getJobRow;
 
   queueEvents = new QueueEvents(IMPORT_QUEUE_NAME, {
     connection: createRedisConnection(),
@@ -75,6 +125,69 @@ export function startJobEventsBridge(): void {
         createdAt: event.createdAt,
       } satisfies JobLogEvent);
     }
+  });
+
+  /**
+   * Terminal lifecycle handler. Emits an idempotent JobStatusEvent built from
+   * the authoritative Postgres row when available; the frontend merges by id,
+   * so a duplicate of an already-delivered progress frame is harmless.
+   */
+  const emitTerminal = async (
+    bullmqJobId: string,
+    bullmqOutcome: "done" | "failed",
+    failedReason?: string,
+  ) => {
+    try {
+      const data = await getJobData(bullmqJobId);
+      if (!data) return;
+
+      const row = getJobRow ? await getJobRow(data.jobId) : null;
+
+      if (row && TERMINAL_STATUSES.has(row.status)) {
+        jobEvents.emit("job", {
+          id: row.id,
+          sourceId: row.sourceId ?? null,
+          status: row.status as JobStatusEvent["status"],
+          durationMs: row.durationMs ?? undefined,
+          error: row.error ?? undefined,
+          startedAt: toIsoString(row.startedAt),
+        } satisfies JobStatusEvent);
+        return;
+      }
+
+      if (bullmqOutcome === "failed") {
+        // The processor threw before persisting a terminal state (e.g. source
+        // lookup failed). BullMQ is authoritative that processing ended.
+        jobEvents.emit("job", {
+          id: data.jobId,
+          sourceId: data.sourceId ?? null,
+          status: "failed",
+          error: failedReason,
+        } satisfies JobStatusEvent);
+        return;
+      }
+
+      // BullMQ "completed" with a non-terminal Postgres row: either the row
+      // was re-enqueued for retry (back to pending) or no row lookup is wired.
+      // Only emit "done" when we have no DB signal to contradict it.
+      if (!row && !getJobRow) {
+        jobEvents.emit("job", {
+          id: data.jobId,
+          sourceId: data.sourceId ?? null,
+          status: "done",
+        } satisfies JobStatusEvent);
+      }
+    } catch (err) {
+      console.error("[job-events] failed to emit terminal event:", err);
+    }
+  };
+
+  queueEvents.on("completed", ({ jobId }: { jobId: string }) => {
+    void emitTerminal(jobId, "done");
+  });
+
+  queueEvents.on("failed", ({ jobId, failedReason }: { jobId: string; failedReason: string }) => {
+    void emitTerminal(jobId, "failed", failedReason);
   });
 
   queueEvents.on("error", (err) => {

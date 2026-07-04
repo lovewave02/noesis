@@ -52,14 +52,21 @@ This starts:
 
 ### Local development
 
-```bash
-# Start Postgres only
-docker compose -f infra/docker-compose.yml up -d postgres
+Imports are processed by a separate BullMQ worker process — the API server,
+the worker, and Redis must all be running or import jobs will sit in
+`pending` forever.
 
-# Install dependencies and run
+```bash
+# Start Postgres + Redis
+docker compose -f infra/docker-compose.yml up -d postgres redis
+
+# Install dependencies and run server + worker + UI together
 pnpm install
-pnpm dev
+pnpm dev:all
 ```
+
+Or start the processes individually: `pnpm dev` (API server), `pnpm dev:worker`
+(import worker), `pnpm dev:ui` (Angular dev server).
 
 ---
 

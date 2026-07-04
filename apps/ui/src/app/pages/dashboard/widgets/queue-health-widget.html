@@ -1,0 +1,45 @@
+@if (workerMissing()) {
+  <p-message severity="warn" styleClass="w-full mb-4">
+    Imports are queued but no worker is connected — jobs will stay pending.
+    Start the worker with <code>pnpm dev:worker</code> (or check the worker
+    process in your deployment).
+  </p-message>
+}
+@if (redisUnreachable()) {
+  <p-message severity="error" styleClass="w-full mb-4">
+    Redis is unreachable — the import queue is unavailable.
+  </p-message>
+}
+
+<div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+  <div class="rounded-border border border-surface bg-surface-card p-4">
+    <div class="flex items-center gap-2 text-muted-color text-sm mb-1">
+      <i class="pi pi-users"></i>
+      <span>Workers</span>
+    </div>
+    <div class="text-3xl font-bold" [class.text-red-500]="!loading() && queue()?.workers === 0">
+      {{ loading() ? '…' : (queue()?.workers ?? '—') }}
+    </div>
+  </div>
+  <div class="rounded-border border border-surface bg-surface-card p-4">
+    <div class="flex items-center gap-2 text-muted-color text-sm mb-1">
+      <i class="pi pi-hourglass"></i>
+      <span>Queued</span>
+    </div>
+    <div class="text-3xl font-bold">{{ loading() ? '…' : (queue()?.waiting ?? '—') }}</div>
+  </div>
+  <div class="rounded-border border border-surface bg-surface-card p-4">
+    <div class="flex items-center gap-2 text-muted-color text-sm mb-1">
+      <i class="pi pi-sync"></i>
+      <span>Active</span>
+    </div>
+    <div class="text-3xl font-bold">{{ loading() ? '…' : (queue()?.active ?? '—') }}</div>
+  </div>
+  <div class="rounded-border border border-surface bg-surface-card p-4">
+    <div class="flex items-center gap-2 text-muted-color text-sm mb-1">
+      <i class="pi pi-exclamation-triangle"></i>
+      <span>Failed (queue)</span>
+    </div>
+    <div class="text-3xl font-bold">{{ loading() ? '…' : (queue()?.failed ?? '—') }}</div>
+  </div>
+</div>

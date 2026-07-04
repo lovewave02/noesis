@@ -172,7 +172,12 @@ async function main() {
   scheduler.startScheduler();
 
   // ---- Job events bridge (BullMQ QueueEvents → SSE) ----
-  startJobEventsBridge();
+  // getJobRow lets the bridge re-emit terminal status from the authoritative
+  // Postgres row on BullMQ completed/failed lifecycle events, so a dropped
+  // progress frame can't leave the UI stuck on "running".
+  startJobEventsBridge({
+    getJobRow: (jobId: string) => cradle.jobService.getJob(jobId),
+  });
 
   // ---- Startup ----
   await app.listen({ port: config.PORT, host: "0.0.0.0" });

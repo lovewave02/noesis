@@ -16,12 +16,15 @@ interface JobsState {
   jobs: Job[];
   loading: boolean;
   tick: number;
+  /** True while the SSE connection is in an error state (browser is retrying). */
+  sseError: boolean;
 }
 
 const initialState: JobsState = {
   jobs: [],
   loading: false,
   tick: Date.now(),
+  sseError: false,
 };
 
 export const JobsStore = signalStore(
@@ -39,6 +42,10 @@ export const JobsStore = signalStore(
     let eventSource: EventSource | null = null;
     let tickInterval: ReturnType<typeof setInterval> | null = null;
     let pollInterval: ReturnType<typeof setInterval> | null = null;
+    // Number of active consumers of the shared SSE connection. The connection
+    // (and the polling fallback) stays open as long as any consumer needs it,
+    // so one page's ngOnDestroy can't tear it down for the others.
+    let sseRefCount = 0;
 
     const loadJobs = rxMethod<void>(
       pipe(
@@ -108,8 +115,17 @@ export const JobsStore = signalStore(
         api.deleteJob(id).subscribe({ next: () => loadJobs() });
       },
       connectSse(): void {
+        sseRefCount++;
         if (eventSource) return;
         eventSource = new EventSource(api.getJobStreamUrl());
+        eventSource.addEventListener('open', () => {
+          patchState(_store, { sseError: false });
+          // Reconcile any events missed while disconnected (initial connect
+          // is harmless — it just refreshes the list).
+          api.listJobs().subscribe({
+            next: (jobs) => patchState(_store, { jobs }),
+          });
+        });
         eventSource.addEventListener('job', (e: MessageEvent) => {
           try {
             const updated: Partial<Job> & { id: string } = JSON.parse(e.data);
@@ -129,7 +145,10 @@ export const JobsStore = signalStore(
           }
         });
         eventSource.addEventListener('error', () => {
-          // EventSource reconnects automatically
+          // EventSource reconnects automatically; flag it so the UI (and the
+          // polling fallback) know live updates are currently unreliable.
+          console.warn('[jobs-store] SSE connection error — browser is retrying');
+          patchState(_store, { sseError: true });
         });
         startPolling();
       },
@@ -138,6 +157,8 @@ export const JobsStore = signalStore(
     };
 
     function disconnectSseImpl() {
+      sseRefCount = Math.max(0, sseRefCount - 1);
+      if (sseRefCount > 0) return;
       eventSource?.close();
       eventSource = null;
       stopPolling();
