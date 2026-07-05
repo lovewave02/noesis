@@ -14,7 +14,7 @@ export class CrawlerImporter implements Importer {
   async import(
     source: Source,
     signal?: AbortSignal,
-    onLog?: (message: string, level?: string) => void,
+    onLog?: (message: string, level?: string) => Promise<void> | void,
   ): Promise<ImportResult> {
     const sourceConfig = source.config ? JSON.parse(source.config) : {};
     const crawlConfig = normalizeCrawlConfig(sourceConfig);
@@ -23,26 +23,26 @@ export class CrawlerImporter implements Importer {
       crawlConfig.knownHashes = await this.chunkService.getDocHashes(source.id);
     }
 
-    onLog?.(`Starting crawl of ${source.url}`);
+    await onLog?.(`Starting crawl of ${source.url}`);
     if (signal?.aborted) return { docCount: 0, chunkCount: 0 };
 
     const result = await crawlUrl(source.url, { ...crawlConfig, signal, onLog });
     if (result.chunks.length === 0) {
-      onLog?.("Crawl complete: no content found");
+      await onLog?.("Crawl complete: no content found");
       return { docCount: 0, chunkCount: 0 };
     }
 
     if (result.stoppedReason) {
-      onLog?.(`Crawl stopped: ${result.stoppedReason}`, "warn");
+      await onLog?.(`Crawl stopped: ${result.stoppedReason}`, "warn");
     }
     if (result.failedCount > 0) {
-      onLog?.(`${result.failedCount} pages failed`, "warn");
+      await onLog?.(`${result.failedCount} pages failed`, "warn");
     }
     if (result.skippedCount > 0) {
-      onLog?.(`Skipped ${result.skippedCount} unchanged pages`);
+      await onLog?.(`Skipped ${result.skippedCount} unchanged pages`);
     }
 
-    onLog?.(`Saving ${result.chunks.length} chunks from ${result.docCount} docs...`);
+    await onLog?.(`Saving ${result.chunks.length} chunks from ${result.docCount} docs...`);
     const saved = await this.chunkService.saveChunks(result.chunks, source.id);
     const chunksDropped: { reason: string; count: number }[] = [];
 
@@ -53,7 +53,7 @@ export class CrawlerImporter implements Importer {
       chunksDropped.push({ reason: result.stoppedReason, count: 1 });
     }
 
-    onLog?.(`Import complete: ${result.docCount} docs, ${saved.chunkCount} chunks`);
+    await onLog?.(`Import complete: ${result.docCount} docs, ${saved.chunkCount} chunks`);
 
     return {
       ...saved,

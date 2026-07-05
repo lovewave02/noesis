@@ -148,7 +148,7 @@ export class OpenApiImporter implements Importer {
   async import(
     source: Source,
     _signal?: AbortSignal,
-    onLog?: (message: string, level?: string) => void,
+    onLog?: (message: string, level?: string) => Promise<void> | void,
   ): Promise<ImportResult> {
     const res = await fetchOrThrow(source.url);
     const spec = await parseSpec(res, source.url);

@@ -24,7 +24,7 @@ export class NpmReadmeImporter implements Importer {
   async import(
     source: Source,
     _signal?: AbortSignal,
-    onLog?: (message: string, level?: string) => void,
+    onLog?: (message: string, level?: string) => Promise<void> | void,
   ): Promise<ImportResult> {
     const match = source.url.match(/npmjs\.com\/package\/(@?[^/]+(?:\/[^/]+)?)/);
     if (!match) throw new Error(`Invalid npm URL: ${source.url}`);

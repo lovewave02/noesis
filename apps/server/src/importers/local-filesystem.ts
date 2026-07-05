@@ -25,7 +25,7 @@ export class LocalFilesystemImporter implements Importer {
   async import(
     source: Source,
     _signal?: AbortSignal,
-    onLog?: (message: string, level?: string) => void,
+    onLog?: (message: string, level?: string) => Promise<void> | void,
   ): Promise<ImportResult> {
     const basePath = path.resolve(parseFileUrl(source.url));
 

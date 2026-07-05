@@ -158,7 +158,12 @@ async function processImport(bullJob: BullJob<ImportJobData>) {
     const durationMs = Date.now() - startedAt;
 
     if (abortController.signal.aborted) {
-      await jobService.updateJobStatus(jobId, "cancelled", message);
+      // The DB row was already written to "cancelled" by the HTTP process
+      // when the user requested cancellation (that's what the poll above
+      // detected). Use the guarded cancelJob() here too, so this becomes a
+      // no-op rather than clobbering the original cancellation reason with
+      // this generic "aborted during execution" message.
+      await jobService.cancelJob(jobId);
       await emitStatus("cancelled");
       logger.info({ jobId, sourceId, durationMs }, "Worker: import job cancelled");
       return;

@@ -19,7 +19,7 @@ export class UrlListImporter implements Importer {
   async import(
     source: Source,
     _signal?: AbortSignal,
-    onLog?: (message: string, level?: string) => void,
+    onLog?: (message: string, level?: string) => Promise<void> | void,
   ): Promise<ImportResult> {
     const res = await fetchOrThrow(source.url);
     const text = await res.text();

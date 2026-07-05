@@ -17,7 +17,7 @@ export class LlmsTxtImporter implements Importer {
   async import(
     source: Source,
     signal?: AbortSignal,
-    onLog?: (message: string, level?: string) => void,
+    onLog?: (message: string, level?: string) => Promise<void> | void,
   ): Promise<ImportResult> {
     const res = await fetchOrThrow(source.url, { signal });
 

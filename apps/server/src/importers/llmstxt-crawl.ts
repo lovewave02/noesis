@@ -20,11 +20,11 @@ export class LlmsTxtCrawlImporter implements Importer {
   async import(
     source: Source,
     signal?: AbortSignal,
-    onLog?: (message: string, level?: string) => void,
+    onLog?: (message: string, level?: string) => Promise<void> | void,
   ): Promise<ImportResult> {
     if (signal?.aborted) return { docCount: 0, chunkCount: 0 };
 
-    onLog?.(`Fetching llms.txt from ${source.url}`);
+    await onLog?.(`Fetching llms.txt from ${source.url}`);
     const res = await fetchOrThrow(source.url);
 
     const content = await res.text();
@@ -33,7 +33,7 @@ export class LlmsTxtCrawlImporter implements Importer {
     const { crawlConfig, includeOptional } = parsedConfig;
     const urls = extractUrls(metadata, includeOptional);
 
-    onLog?.(`Found ${urls.length} URLs in llms.txt`);
+    await onLog?.(`Found ${urls.length} URLs in llms.txt`);
     if (urls.length === 0) return { docCount: 0, chunkCount: 0 };
 
     let totalDocCount = 0;
@@ -49,14 +49,14 @@ export class LlmsTxtCrawlImporter implements Importer {
       const batch = urls.slice(i, i + CONCURRENCY);
 
       if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-        onLog?.(`Aborting: ${MAX_CONSECUTIVE_FAILURES} consecutive failures reached`, "error");
+        await onLog?.(`Aborting: ${MAX_CONSECUTIVE_FAILURES} consecutive failures reached`, "error");
         chunksDropped.push({ reason: "too_many_consecutive_failures", count: urls.length - i });
         break;
       }
 
-      onLog?.(`Batch [${batchNum}/${totalBatches}]: crawling ${batch.length} URLs`);
+      await onLog?.(`Batch [${batchNum}/${totalBatches}]: crawling ${batch.length} URLs`);
       for (const url of batch) {
-        onLog?.(`  Crawling ${url}`);
+        await onLog?.(`  Crawling ${url}`);
       }
 
       const results = await Promise.allSettled(
@@ -77,37 +77,37 @@ export class LlmsTxtCrawlImporter implements Importer {
         const url = batch[idx];
         if (result.status === "fulfilled") {
           const chunkCount = result.value.chunks.length;
-          onLog?.(`  \u2713 ${url} (${chunkCount} chunks)`);
+          await onLog?.(`  \u2713 ${url} (${chunkCount} chunks)`);
           batchChunks.push(...result.value.chunks);
           consecutiveFailures = 0;
         } else {
           batchFailedCount++;
           consecutiveFailures++;
           const msg = result.reason instanceof Error ? result.reason.message : String(result.reason);
-          onLog?.(`  \u2717 ${url} failed: ${msg}`, "warn");
+          await onLog?.(`  \u2717 ${url} failed: ${msg}`, "warn");
         }
       }
 
       if (batchFailedCount === batch.length) {
-        onLog?.(`All ${batch.length} URLs in batch failed`, "warn");
+        await onLog?.(`All ${batch.length} URLs in batch failed`, "warn");
         chunksDropped.push({ reason: "crawl_error", count: batch.length });
       }
 
       if (batchChunks.length > 0) {
-        onLog?.(`Saving ${batchChunks.length} chunks from ${batch.length} URLs`);
+        await onLog?.(`Saving ${batchChunks.length} chunks from ${batch.length} URLs`);
         const saved = await this.chunkService.saveChunks(batchChunks, source.id);
         totalDocCount += saved.docCount;
         totalChunkCount += saved.chunkCount;
-        onLog?.(`Progress: ${totalDocCount} docs, ${totalChunkCount} chunks so far`);
+        await onLog?.(`Progress: ${totalDocCount} docs, ${totalChunkCount} chunks so far`);
       }
     }
 
     if (signal?.aborted) {
-      onLog?.("Job cancelled during crawl", "warn");
+      await onLog?.("Job cancelled during crawl", "warn");
       chunksDropped.push({ reason: "cancelled", count: urls.length - i });
     }
 
-    onLog?.(`Import complete: ${totalDocCount} docs, ${totalChunkCount} chunks`);
+    await onLog?.(`Import complete: ${totalDocCount} docs, ${totalChunkCount} chunks`);
     return {
       docCount: totalDocCount,
       chunkCount: totalChunkCount,

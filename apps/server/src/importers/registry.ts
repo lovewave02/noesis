@@ -17,7 +17,7 @@ export interface Importer {
   import(
     source: Source,
     signal?: AbortSignal,
-    onLog?: (message: string, level?: string) => void,
+    onLog?: (message: string, level?: string) => Promise<void> | void,
   ): Promise<ImportResult>;
 }
 

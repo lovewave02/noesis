@@ -25,7 +25,7 @@ export class AzureDevopsImporter implements Importer {
   async import(
     source: Source,
     _signal?: AbortSignal,
-    onLog?: (message: string, level?: string) => void,
+    onLog?: (message: string, level?: string) => Promise<void> | void,
   ): Promise<ImportResult> {
     if (!this.provider.canHandle(source.url)) {
       throw new Error("Azure DevOps importer requires a dev.azure.com URL");
