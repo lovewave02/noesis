@@ -39,9 +39,14 @@ export const JobsStore = signalStore(
   })),
   withMethods((_store, api = inject(NoesisApiService)) => {
     const logReceived = new Subject<JobLogEntry>();
+    const sseReconnected = new Subject<void>();
     let eventSource: EventSource | null = null;
     let tickInterval: ReturnType<typeof setInterval> | null = null;
     let pollInterval: ReturnType<typeof setInterval> | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectDelayMs = 1000;
+    const RECONNECT_DELAY_CAP_MS = 15_000;
+    let hasConnectedOnce = false;
     // Number of active consumers of the shared SSE connection. The connection
     // (and the polling fallback) stays open as long as any consumer needs it,
     // so one page's ngOnDestroy can't tear it down for the others.
@@ -117,48 +122,87 @@ export const JobsStore = signalStore(
       connectSse(): void {
         sseRefCount++;
         if (eventSource) return;
-        eventSource = new EventSource(api.getJobStreamUrl());
-        eventSource.addEventListener('open', () => {
-          patchState(_store, { sseError: false });
-          // Reconcile any events missed while disconnected (initial connect
-          // is harmless — it just refreshes the list).
-          api.listJobs().subscribe({
-            next: (jobs) => patchState(_store, { jobs }),
-          });
-        });
-        eventSource.addEventListener('job', (e: MessageEvent) => {
-          try {
-            const updated: Partial<Job> & { id: string } = JSON.parse(e.data);
-            patchState(_store, (state) => ({
-              jobs: state.jobs.map((j) => (j.id === updated.id ? { ...j, ...updated } : j)),
-            }));
-          } catch {
-            // ignore malformed frames
-          }
-        });
-        eventSource.addEventListener('log', (e: MessageEvent) => {
-          try {
-            const entry: JobLogEntry = JSON.parse(e.data);
-            logReceived.next(entry);
-          } catch {
-            // ignore malformed frames
-          }
-        });
-        eventSource.addEventListener('error', () => {
-          // EventSource reconnects automatically; flag it so the UI (and the
-          // polling fallback) know live updates are currently unreliable.
-          console.warn('[jobs-store] SSE connection error — browser is retrying');
-          patchState(_store, { sseError: true });
-        });
+        openEventSource();
         startPolling();
       },
       disconnectSse: disconnectSseImpl,
       logEvents: () => logReceived.asObservable(),
+      sseReconnected$: () => sseReconnected.asObservable(),
     };
+
+    function openEventSource(): void {
+      eventSource = new EventSource(api.getJobStreamUrl());
+      eventSource.addEventListener('open', () => {
+        patchState(_store, { sseError: false });
+        reconnectDelayMs = 1000;
+        // Reconcile any events missed while disconnected (initial connect
+        // is harmless — it just refreshes the list).
+        api.listJobs().subscribe({
+          next: (jobs) => patchState(_store, { jobs }),
+        });
+        if (hasConnectedOnce) {
+          sseReconnected.next();
+        }
+        hasConnectedOnce = true;
+      });
+      eventSource.addEventListener('job', (e: MessageEvent) => {
+        try {
+          const updated: Partial<Job> & { id: string } = JSON.parse(e.data);
+          const state = _store;
+          if (!state.jobs().some((j) => j.id === updated.id)) {
+            loadJobs();
+            return;
+          }
+          patchState(_store, (s) => ({
+            jobs: s.jobs.map((j) => (j.id === updated.id ? { ...j, ...updated } : j)),
+          }));
+        } catch {
+          // ignore malformed frames
+        }
+      });
+      eventSource.addEventListener('log', (e: MessageEvent) => {
+        try {
+          const entry: JobLogEntry = JSON.parse(e.data);
+          logReceived.next(entry);
+        } catch {
+          // ignore malformed frames
+        }
+      });
+      eventSource.addEventListener('error', () => {
+        patchState(_store, { sseError: true });
+        // A CLOSED readyState means the browser hit a fatal error (e.g. an
+        // HTTP error response from a dev-server restart) and, per the
+        // EventSource spec, will NOT retry on its own. CONNECTING means the
+        // browser is already retrying the connection itself.
+        if (eventSource?.readyState !== EventSource.CLOSED) {
+          console.warn('[jobs-store] SSE connection error — browser is retrying');
+          return;
+        }
+        console.warn('[jobs-store] SSE connection fatally closed — scheduling reconnect');
+        eventSource?.close();
+        eventSource = null;
+        scheduleReconnect();
+      });
+    }
+
+    function scheduleReconnect(): void {
+      if (reconnectTimer || sseRefCount <= 0) return;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        reconnectDelayMs = Math.min(reconnectDelayMs * 2, RECONNECT_DELAY_CAP_MS);
+        if (sseRefCount > 0) {
+          openEventSource();
+        }
+      }, reconnectDelayMs);
+    }
 
     function disconnectSseImpl() {
       sseRefCount = Math.max(0, sseRefCount - 1);
       if (sseRefCount > 0) return;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       eventSource?.close();
       eventSource = null;
       stopPolling();

@@ -24,8 +24,15 @@ const RUNNING_JOB: Job = {
 /** Minimal EventSource fake that records listeners and exposes a fire() helper. */
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSED = 2;
+
   private listeners: Record<string, ((e: MessageEvent) => void)[]> = {};
-  close = vi.fn();
+  close = vi.fn(() => {
+    this.readyState = FakeEventSource.CLOSED;
+  });
+  readyState: number = FakeEventSource.CONNECTING;
 
   constructor(public url: string) {
     FakeEventSource.instances.push(this);
@@ -36,6 +43,7 @@ class FakeEventSource {
   }
 
   fire(type: string, data?: unknown) {
+    if (type === 'open') this.readyState = FakeEventSource.OPEN;
     this.listeners[type]?.forEach((cb) =>
       cb(new MessageEvent(type, { data: data === undefined ? undefined : JSON.stringify(data) })),
     );
@@ -130,6 +138,69 @@ describe('JobsStore SSE lifecycle', () => {
 
     expect(FakeEventSource.instances).toHaveLength(2);
     store.disconnectSse();
+  });
+
+  describe('fatal close reconnection', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('reconnects after a fatal close (readyState = CLOSED)', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      store.connectSse();
+      const first = FakeEventSource.instances[0];
+      first.readyState = FakeEventSource.CLOSED;
+
+      first.fire('error');
+      expect(FakeEventSource.instances).toHaveLength(1);
+
+      vi.advanceTimersByTime(1000);
+
+      expect(FakeEventSource.instances).toHaveLength(2);
+      warnSpy.mockRestore();
+    });
+
+    it('does not reconnect on a transient error (readyState = CONNECTING)', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      store.connectSse();
+      const first = FakeEventSource.instances[0];
+      first.readyState = FakeEventSource.CONNECTING;
+
+      first.fire('error');
+      vi.advanceTimersByTime(20_000);
+
+      expect(FakeEventSource.instances).toHaveLength(1);
+      warnSpy.mockRestore();
+    });
+
+    it('cancels a pending reconnect when disconnectSse is called', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      store.connectSse();
+      const first = FakeEventSource.instances[0];
+      first.readyState = FakeEventSource.CLOSED;
+      first.fire('error');
+
+      store.disconnectSse();
+      vi.advanceTimersByTime(20_000);
+
+      expect(FakeEventSource.instances).toHaveLength(1);
+      warnSpy.mockRestore();
+    });
+  });
+
+  it('reloads the job list when a job event references an unknown job id', () => {
+    store.connectSse();
+    FakeEventSource.instances[0].fire('open');
+    httpTesting.expectOne('/api/jobs').flush([]);
+
+    FakeEventSource.instances[0].fire('job', { id: 'unknown', status: 'done' });
+
+    httpTesting.expectOne('/api/jobs').flush([RUNNING_JOB]);
+    expect(store.jobs()).toEqual([RUNNING_JOB]);
   });
 });
 

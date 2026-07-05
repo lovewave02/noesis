@@ -16,9 +16,11 @@ function entry(id: string, jobId: string, message: string, level = 'info'): JobL
 describe('JobLogsComponent', () => {
   let httpTesting: HttpTestingController;
   let logEvents: Subject<JobLogEntry>;
+  let sseReconnected: Subject<void>;
 
   beforeEach(async () => {
     logEvents = new Subject<JobLogEntry>();
+    sseReconnected = new Subject<void>();
 
     await TestBed.configureTestingModule({
       imports: [JobLogsComponent],
@@ -27,7 +29,10 @@ describe('JobLogsComponent', () => {
         provideHttpClientTesting(),
         {
           provide: JobsStore,
-          useValue: { logEvents: () => logEvents.asObservable() },
+          useValue: {
+            logEvents: () => logEvents.asObservable(),
+            sseReconnected$: () => sseReconnected.asObservable(),
+          },
         },
       ],
     }).compileComponents();
@@ -109,5 +114,23 @@ describe('JobLogsComponent', () => {
     fixture.detectChanges();
 
     expect((fixture.nativeElement as HTMLElement).querySelector('.level-error')?.textContent).toContain('boom');
+  });
+
+  it('re-fetches and replaces logs when the SSE connection reconnects', () => {
+    const fixture = create('j1');
+    httpTesting.expectOne('/api/jobs/j1/logs').flush([entry('l1', 'j1', 'stale')]);
+    fixture.detectChanges();
+
+    sseReconnected.next();
+
+    httpTesting
+      .expectOne('/api/jobs/j1/logs')
+      .flush([entry('l2', 'j1', 'fresh-second'), entry('l1', 'j1', 'fresh-first')]);
+    fixture.detectChanges();
+
+    const rows = (fixture.nativeElement as HTMLElement).querySelectorAll('.log-entry');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain('fresh-first');
+    expect(rows[1].textContent).toContain('fresh-second');
   });
 });

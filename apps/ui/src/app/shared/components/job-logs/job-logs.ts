@@ -55,6 +55,15 @@ export class JobLogsComponent implements OnInit {
       });
       this.scrollToBottom();
     });
+
+    this.jobsStore.sseReconnected$().pipe(
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe(() => {
+      this.api.getJobLogs(this.jobId()).subscribe((logs) => {
+        this.logs.set([...logs].reverse());
+        this.scrollToBottom();
+      });
+    });
   }
 
   private scrollToBottom(): void {
