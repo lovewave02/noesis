@@ -67,11 +67,21 @@ See [`infra/README.md`](infra/README.md) for port reference.
 
 | Module | Responsibility |
 |---|---|
-| `apps/server/src/importers/` | 10 importer types (llmstxt, npm-readme, openapi, github, azuredevops, ...) |
+| `apps/server/src/importers/` | 10 importer types (llmstxt, llmstxt-crawl, llmstxt-meta, npm-readme, openapi, github, azure-devops, crawler, url-list, local-filesystem) |
 | `apps/server/src/crawler/` | Playwright-based web crawler (runs inside worker) |
 | `apps/server/src/embedding/` | Embedding providers (local ONNX, Ollama, OpenAI) |
 
 Concurrency is controlled by `WORKER_CONCURRENCY` (default: 2). Each Chromium crawl job spawns a browser instance, so keep this low to avoid OOM.
+
+---
+
+### Angular UI (`apps/ui/src/app/`)
+
+**Role:** Browser UI for source management, job monitoring, search, and settings.
+
+Data grids use ag-grid Community via `ag-grid-angular`. Shared grid setup and
+cell renderers live in `apps/ui/src/app/shared/grid/`; page-specific grid
+renderers live with their feature pages under `apps/ui/src/app/pages/`.
 
 ---
 
